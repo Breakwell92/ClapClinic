@@ -45,7 +45,7 @@ FILE_SETTINGS = {
     "slack-mention", "jira-project-key", "jira-issue-type", "jira-assignee-account-id",
     "jira-labels", "jira-email", "smtp-port", "smtp-username", "email-from", "email-to",
     "issue-assignees", "issue-labels", "issue-mention", "google-sheets-id",
-    "google-sheets-tab",
+    "google-sheets-tab", "new-dependency-check", "new-dependency-lookback",
 }
 CONFIG_ERRORS = []
 
@@ -86,6 +86,31 @@ load_config_file()
 
 NOW = datetime.now(timezone.utc)
 LOOKBACK_DAYS = int(env("LOOKBACK_DAYS", "7"))
+
+
+def new_dependency_lookback():
+    """Returns how many days back to report advisories for packages that are
+    new since the last run: None for "all" (the default), else a number."""
+    value = env("NEW_DEPENDENCY_LOOKBACK", "all").lower()
+    if value == "all":
+        return None
+    try:
+        days = int(value)
+        if days < 0:
+            raise ValueError
+        return days
+    except ValueError:
+        CONFIG_ERRORS.append(
+            f"new-dependency-lookback must be 'all' or a number of days, not '{value}'; "
+            "using 'all'"
+        )
+        return None
+
+
+# Reports advisories of any age (or within NEW_DEPENDENCY_LOOKBACK_DAYS) for
+# packages and versions that are new since the last run.
+NEW_DEPENDENCY_CHECK = env("NEW_DEPENDENCY_CHECK", "true").lower() != "false"
+NEW_DEPENDENCY_LOOKBACK_DAYS = new_dependency_lookback()
 SCAN_FILE = env("SCAN_FILE", "osv-results.json")
 SEEN_FILE = env("SEEN_FILE", ".clap-clinic/seen.json")
 # The packages and versions the last run saw, kept next to the seen list so
@@ -211,9 +236,12 @@ def new_packages(old, current):
     return new
 
 
-def load_findings(seen, path=None, label=None):
+def load_findings(seen, path=None, label=None, new=None):
     """Reads one scanner report. label names the source when it is not a
-    lockfile in the repo, for example a container image."""
+    lockfile in the repo, for example a container image. new is the set of
+    (source, name, version) that new_packages() found: advisories for those
+    are reported whatever their age, or within new-dependency-lookback, and
+    flagged new_dependency."""
     path = path or SCAN_FILE
     try:
         with open(path) as f:
@@ -223,12 +251,23 @@ def load_findings(seen, path=None, label=None):
         return []
 
     cutoff = NOW - timedelta(days=LOOKBACK_DAYS)
+    # A new package gets the wider of the two windows, so a fresh advisory is
+    # never dropped just because its package is new.
+    new_cutoff = (
+        None if NEW_DEPENDENCY_LOOKBACK_DAYS is None
+        else min(cutoff, NOW - timedelta(days=NEW_DEPENDENCY_LOOKBACK_DAYS))
+    )
     findings = []
     for result in report.get("results") or []:
         source = (result.get("source") or {}).get("path", "")
         for pkg in result.get("packages") or []:
             info = pkg.get("package") or {}
             name, version = info.get("name", "?"), info.get("version", "?")
+            lockfile = label or (os.path.relpath(source) if source else "")
+            # Keyed as package_snapshot() keys it.
+            is_new = bool(new) and (
+                lockfile, str(info.get("name") or "?"), str(info.get("version") or "?")
+            ) in new
             group_severity = {}
             for group in pkg.get("groups") or []:
                 for gid in group.get("ids") or []:
@@ -243,7 +282,11 @@ def load_findings(seen, path=None, label=None):
                 malicious = any(i.startswith("MAL-") for i in ids)
                 if vuln.get("withdrawn"):
                     continue
-                if not malicious and (not published or published < cutoff):
+                if not malicious and not published:
+                    continue
+                if not malicious and published < cutoff and not (
+                    is_new and (new_cutoff is None or published >= new_cutoff)
+                ):
                     continue
                 if ids & covered:
                     continue
@@ -276,13 +319,43 @@ def load_findings(seen, path=None, label=None):
                         "severity": "MALICIOUS" if malicious else severity,
                         "malicious": malicious,
                         "published": published.date().isoformat() if published else "",
-                        "lockfile": label or (os.path.relpath(source) if source else ""),
+                        "lockfile": lockfile,
                         "summary": vuln.get("summary", ""),
                         "details": (vuln.get("details") or "")[:1500],
                         "url": f"https://osv.dev/vulnerability/{vid}",
+                        "new_dependency": is_new,
                     }
                 )
     return findings
+
+
+def find_new_packages(old, current):
+    """new_packages() when the new-dependency check is on, else None. A bad
+    snapshot must never stop an alert going out, so errors give None."""
+    if not NEW_DEPENDENCY_CHECK or current is None:
+        return None
+    try:
+        return new_packages(old, current)
+    except Exception as e:
+        print(f"::warning::Could not compare with the last package snapshot: {e}")
+        return None
+
+
+def forget_packages(packages, findings):
+    """Drops the packages of new-dependency findings from packages, so the
+    next run sees them as new again. Used when nobody was told about them:
+    the seen list is not updated then either."""
+    for f in findings:
+        if not f.get("new_dependency"):
+            continue
+        # Written as package_snapshot() writes it.
+        entry = [
+            str(f.get("ecosystem") or ""), str(f.get("package") or "?"),
+            str(f.get("installed_version") or "?"),
+        ]
+        entries = packages.get(f["lockfile"])
+        if isinstance(entries, list) and entry in entries:
+            entries.remove(entry)
 
 
 def scan_images(seen, packages=None, old_packages=None):
@@ -290,7 +363,8 @@ def scan_images(seen, packages=None, old_packages=None):
     pulls each one with Docker and reads its OS and language packages; no
     container code is run. Each image's packages are added to packages when
     it is given; an image that cannot be scanned keeps its entry from
-    old_packages, so the next run does not see all its packages as new."""
+    old_packages, so the next run does not see all its packages as new.
+    Packages new since old_packages get the new-dependency check."""
     findings = []
     for number, image in enumerate(csv("IMAGES")):
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$", image):
@@ -305,14 +379,20 @@ def scan_images(seen, packages=None, old_packages=None):
         scanned = result.returncode in (0, 1)
         if not scanned:
             print(f"::warning::Could not scan image {image}: {result.stderr.strip()[-300:]}")
+        report = read_report(out) if scanned else None
+        try:
+            snapshot = package_snapshot(report, label) if report is not None else None
+        except Exception as e:
+            print(f"::warning::Could not build the package snapshot for {image}: {e}")
+            snapshot = None
         if packages is not None:
-            report = read_report(out) if scanned else None
-            if report is not None:
-                packages.update(package_snapshot(report, label))
+            if snapshot is not None:
+                packages.update(snapshot)
             elif label in (old_packages or {}):
                 packages[label] = old_packages[label]
         if scanned:
-            findings += load_findings(seen, out, label)
+            new = find_new_packages(old_packages, snapshot)
+            findings += load_findings(seen, out, label, new)
     return findings
 
 
@@ -1106,7 +1186,11 @@ def main():
     except Exception as e:  # the snapshot must never stop an alert going out
         print(f"::warning::Could not build the package snapshot: {e}")
         packages = None
-    findings = load_findings(seen) + scan_images(seen, packages, load_packages())
+    old_packages = load_packages()
+    # With no previous snapshot (first run, or the cache was evicted) nothing
+    # counts as new.
+    new = find_new_packages(old_packages, packages)
+    findings = load_findings(seen, new=new) + scan_images(seen, packages, old_packages)
     if packages is not None:
         try:
             save_packages(packages)
@@ -1194,6 +1278,14 @@ def main():
         # Only remember advisories once someone has actually been told.
         for f in findings:
             seen[f["key"]] = NOW.isoformat()
+    elif packages is not None and any(f.get("new_dependency") for f in findings):
+        # Nor the packages they were found in, or the next run would no
+        # longer see them as new and their older advisories would be lost.
+        try:
+            forget_packages(packages, findings)
+            save_packages(packages)
+        except Exception as e:
+            print(f"::warning::Could not save the package snapshot: {e}")
     save_seen(seen)
 
     if failed:
