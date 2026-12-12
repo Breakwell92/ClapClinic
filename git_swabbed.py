@@ -1806,15 +1806,28 @@ def main():
         # later run a first run that reports all of them again.
         failing = sum(1 for f in findings if reported_without_baseline(f))
         if failing:
-            one = failing == 1
-            print(f"::error::fail-on-findings is on and {failing} "
-                  f"{'advisory was' if one else 'advisories were'} reported, so the job fails. "
-                  "A failed job does not save the list of reported advisories, so the next "
-                  f"run reports {'it' if one else 'them'} again until fixed.")
+            print(f"::error::{fail_on_findings_message(failing, len(findings), sent)}")
             return 1
         print("fail-on-findings: only advisories older than the lookback were found "
               "by this baseline scan, so the job does not fail.")
     return 0
+
+
+def fail_on_findings_message(failing, total, sent):
+    """Why fail-on-findings failed the job. failing counts the findings that
+    fail it (see reported_without_baseline); a first run can report more."""
+    verb = "reported" if sent else "found"
+    if failing == total:
+        lead = f"{total} {'advisory was' if total == 1 else 'advisories were'} {verb}"
+    else:
+        lead = (f"{failing} of the {total} advisories {verb} "
+                f"{'is' if failing == 1 else 'are'} recent, malware or in a new dependency")
+    message = f"fail-on-findings is on and {lead}, so the job fails."
+    if sent:
+        # Nothing sent means nothing was marked as reported anyway.
+        message += (" A failed job does not save the list of reported advisories, so the "
+                    f"next run reports {'it' if total == 1 else 'them'} again.")
+    return message
 
 
 def reported_without_baseline(f):

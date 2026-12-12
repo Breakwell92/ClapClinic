@@ -233,22 +233,43 @@ class FailOnFindingsTest(BaselineTestCase):
         code, reported = self.outcome()
         self.assertIn(FRESH, reported)
         self.assertEqual(code, 1)
-        # Only the fresh advisory fails the job; the old baseline ones do not count.
+        # Only the fresh advisory fails the job; the old baseline ones do not
+        # count, but the whole report repeats.
         self.assertEqual(self.errors(), [
-            "::error::fail-on-findings is on and 1 advisory was reported, so the job "
-            "fails. A failed job does not save the list of reported advisories, so the "
-            "next run reports it again until fixed."])
+            "::error::fail-on-findings is on and 1 of the 3 advisories reported is "
+            "recent, malware or in a new dependency, so the job fails. A failed job does "
+            "not save the list of reported advisories, so the next run reports them again."])
 
     def test_normal_run_still_fails(self):
         code, reported = self.outcome(BASELINE="false")
         self.assertEqual((code, reported), (1, [FRESH]))
-        self.assertEqual(len(self.errors()), 1)
+        self.assertEqual(self.errors(), [
+            "::error::fail-on-findings is on and 1 advisory was reported, so the job "
+            "fails. A failed job does not save the list of reported advisories, so the "
+            "next run reports it again."])
 
     def test_the_count_is_plural_when_several_fail_the_job(self):
-        self.outcome(BASELINE="true", LOOKBACK_DAYS="36500")
+        code, reported = self.outcome(seen=[UNDATED], BASELINE="true", LOOKBACK_DAYS="36500")
+        self.assertEqual((code, reported), (1, sorted([OLD, FRESH])))
         self.assertEqual(len(self.errors()), 1)
-        self.assertIn("is on and 2 advisories were reported", self.errors()[0])
-        self.assertIn("reports them again", self.errors()[0])
+        self.assertIn("is on and 2 advisories were reported, so the job fails.", self.errors()[0])
+        self.assertIn("reports them again.", self.errors()[0])
+
+    def test_with_no_channel_it_says_found_and_nothing_about_the_list(self):
+        code, reported = self.outcome(BASELINE="false", WEBHOOK_URL="")
+        self.assertEqual((code, reported), (1, []))  # nothing sent
+        self.assertEqual(self.errors(), [
+            "::error::fail-on-findings is on and 1 advisory was found, so the job fails."])
+
+    def test_a_failed_channel_fails_the_job_without_this_message(self):
+        self.reload(FAIL_ON_FINDINGS="true", BASELINE="false")
+        os.environ["GITHUB_OUTPUT"] = os.path.join(self.tmpdir, "github-output")
+        out = io.StringIO()
+        with mock.patch.object(self.cc, "post_json", side_effect=RuntimeError("down")), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(self.cc.main(), 1)
+        errors = [l for l in out.getvalue().splitlines() if l.startswith("::error::")]
+        self.assertEqual(errors, ["::error::webhook notification failed: down"])
 
     def test_no_message_when_the_setting_is_off(self):
         self.reload(BASELINE="false")
