@@ -9,7 +9,8 @@ services, but nothing has yet run on GitHub or against the real Slack, Jira,
 Google, AI or scanner services. Test it in a scratch repo before relying on it.
 
 **Renamed from Clap Clinic in v1.1.0.** Repos set up under the old name keep
-working on `@v1` with no changes:
+working on `@v1`, apart from the JSON config file, which is no longer read
+(see below):
 
 - `uses: Breakwell92/ClapClinic@v1` still works: GitHub redirects the old repo
   name.
@@ -185,7 +186,10 @@ Inside a section the service's name is dropped: `slack.mention` is the
 `slack-mention` input, `jira.project-key` is `jira-project-key`. A list can
 be a YAML list or a comma-separated string. `example-config.yml` shows every
 setting. Only `true`/`false` and empty values are read as anything but text,
-so a Jira key of `NO` or an ID of `0123` stays as written.
+so a Jira key of `NO` or an ID of `0123` stays as written. On/off settings
+such as `scanning.fail-on-findings` take `true` or `false` only: `yes` or
+`on` is an error rather than quietly meaning off. Each setting and section
+can appear once.
 
 The file refuses credentials and the addresses credentials are sent to, so
 nobody who can edit it can redirect a token. For the same reason it refuses
@@ -193,7 +197,7 @@ nobody who can edit it can redirect a token. For the same reason it refuses
 also refuses `scanning.scan-path`, `scanning.osv-scanner-version`,
 `repository` and `config-file`, which the action needs before it reads the
 file: pass those as inputs. A refused or unknown setting, a setting in the
-wrong section, or a file that is not valid YAML is reported as an error naming
+wrong section or set twice, or a file that is not valid YAML is reported as an error naming
 the setting (for example `slack.mentoin`) and fails the job, which also stops
 the cache saving (see
 [Which advisories are reported](#which-advisories-are-reported)).

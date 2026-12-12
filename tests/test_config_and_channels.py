@@ -232,16 +232,89 @@ class LoadConfigFileTest(ConfigFileTestCase):
     def test_invalid_yaml_is_reported_with_its_line(self):
         cc, path = self.load("slack:\n  mention: '@here\nscanning: [\n")
         self.assertEqual(len(cc.CONFIG_ERRORS), 1)
-        self.assertTrue(cc.CONFIG_ERRORS[0].startswith(f"{path} is not valid YAML: "),
+        self.assertTrue(cc.CONFIG_ERRORS[0].startswith(f"{path}, line 4, column 1: not valid YAML: "),
                         cc.CONFIG_ERRORS[0])
-        self.assertIn("line", cc.CONFIG_ERRORS[0])
+        self.assertIn("while scanning a quoted scalar", cc.CONFIG_ERRORS[0])
+        self.assertEqual(cc.CONFIG_ERRORS[0].count(path), 1)
         self.assertNotIn("\n", cc.CONFIG_ERRORS[0])
         self.assertNotIn("SLACK_MENTION", os.environ)
 
     def test_unsafe_tags_are_refused(self):
         cc, path = self.load("notify: !!python/object/apply:os.system ['echo hi']\n")
         self.assertEqual(len(cc.CONFIG_ERRORS), 1)
-        self.assertIn("is not valid YAML", cc.CONFIG_ERRORS[0])
+        self.assertEqual(cc.CONFIG_ERRORS, [
+            f"{path}, line 1, column 9: unsupported tag '!!python/object/apply:os.system'; "
+            "write plain values"])
+        self.assertNotIn("NOTIFY", os.environ)
+
+    def test_repeated_keys_are_reported(self):
+        for content, key, line, column in (
+            ("slack:\n  mention: a\nscanning:\n  lookback-days: 3\nslack:\n  max-length: 300\n", "slack", 5, 1),
+            ("slack:\n  mention: a\n  mention: b\n", "mention", 3, 3),
+            ("notify: slack\nnotify: jira\n", "notify", 2, 1),
+        ):
+            with self.subTest(content=content):
+                cc, path = self.load(content)
+                self.assertEqual(len(cc.CONFIG_ERRORS), 1, cc.CONFIG_ERRORS)
+                self.assertTrue(cc.CONFIG_ERRORS[0].startswith(f"{path}, line {line}, column {column}: "),
+                                cc.CONFIG_ERRORS[0])
+                self.assertTrue(cc.CONFIG_ERRORS[0].endswith(f"'{key}' is set more than once; keep one"))
+                self.assertNotIn("SLACK_MENTION", os.environ)
+                self.assertNotIn("NOTIFY", os.environ)
+
+    def test_a_credential_by_its_input_name_is_refused_at_once(self):
+        cc, path = self.load({"slack-webhook-url": "https://hooks.example.test/x"})
+        self.assertEqual(cc.CONFIG_ERRORS, [
+            f"{path}: 'slack-webhook-url' cannot be set in the config file; pass "
+            "slack-webhook-url to the action from a secret or variable instead"])
+
+    def test_on_off_settings_take_only_true_or_false(self):
+        cc, path = self.load("scanning:\n  fail-on-findings: yes\nfixes:\n  create-pr: 'true'\n"
+                             "security-tab:\n  upload-sarif: true\n")
+        self.assertEqual(cc.CONFIG_ERRORS, [
+            f"{path}: 'scanning.fail-on-findings' must be true or false, not 'yes'",
+            f"{path}: 'fixes.create-pr' must be true or false, not 'true'"])
+        self.assertNotIn("FAIL_ON_FINDINGS", os.environ)
+        self.assertNotIn("CREATE_PR", os.environ)
+        self.assertEqual(os.environ["UPLOAD_SARIF"], "true")
+
+    def test_every_on_off_input_is_in_the_layout(self):
+        cc, _ = self.load({})
+        inputs = {name for _, _, name, allowed in cc.CONFIG_LAYOUT if allowed}
+        self.assertLessEqual(cc.BOOLEAN_INPUTS, inputs)
+
+    def test_tagged_values_are_refused(self):
+        for value in ("!!binary aGVsbG8=", "!!set {a, b}", "!!int 0x10", "!!float .inf", "!!omap [a: 1]"):
+            with self.subTest(value=value):
+                cc, path = self.load(f"slack:\n  mention: {value}\n")
+                self.assertEqual(cc.CONFIG_ERRORS, [
+                    f"{path}: 'slack.mention': expected text, true or false, or a list, "
+                    "not a tagged value"])
+                self.assertNotIn("SLACK_MENTION", os.environ)
+
+    def test_null_in_a_list_is_refused(self):
+        cc, path = self.load("notify: [slack, ~]\n")
+        self.assertEqual(cc.CONFIG_ERRORS, [
+            f"{path}: 'notify': a list here can only hold single values"])
+        self.assertNotIn("NOTIFY", os.environ)
+
+    def test_setting_names_must_be_text(self):
+        cc, path = self.load("~: x\nslack:\n  true: y\n")
+        self.assertEqual(cc.CONFIG_ERRORS, [
+            f"{path}: a setting name must be text, not None",
+            f"{path}: in 'slack', a setting name must be text, not True"])
+
+    def test_deep_nesting_is_reported_not_raised(self):
+        cc, path = self.load("notify: " + "[" * 5000 + "]" * 5000 + "\n")
+        self.assertEqual(len(cc.CONFIG_ERRORS), 1)
+        self.assertTrue(cc.CONFIG_ERRORS[0].startswith(path), cc.CONFIG_ERRORS[0])
+
+    def test_a_bad_lookback_names_the_setting(self):
+        cc, path = self.load("scanning:\n  lookback-days: 7 days\n")
+        self.assertEqual(cc.CONFIG_ERRORS, [
+            "lookback-days (scanning.lookback-days in the config file) must be a whole "
+            "number of days, not '7 days'; using 7"])
+        self.assertEqual(cc.LOOKBACK_DAYS, 7)
 
     def test_a_file_that_is_not_utf8_is_reported(self):
         cc, path = self.load("x")
@@ -281,7 +354,15 @@ class LoadConfigFileTest(ConfigFileTestCase):
         # PYTHONPATH), as on a runner: the tests here put vendor/ on sys.path
         # themselves, so only a separate process shows the action does too.
         config = self.write_config("slack:\n  mention: '@here'\n")
-        script = (f"import os, sys; sys.argv = ['x']; sys.path.insert(0, {ROOT!r}); import git_swabbed;"
+        # A yaml package already on the path (as a runner's system PyYAML
+        # would be) must not win over the bundled one.
+        fake = tempfile.mkdtemp(prefix="git-swabbed-fake-yaml-")
+        self.addCleanup(shutil.rmtree, fake, True)
+        os.makedirs(os.path.join(fake, "yaml"))
+        with open(os.path.join(fake, "yaml", "__init__.py"), "w") as f:
+            f.write("raise ImportError('the fake yaml was imported')\n")
+        script = (f"import os, sys; sys.argv = ['x']; sys.path.insert(0, {fake!r}); "
+                  f"sys.path.insert(0, {ROOT!r}); import git_swabbed;"
                   "print(sys.modules['yaml'].__file__); print(os.environ['SLACK_MENTION'])")
         result = subprocess.run([sys.executable, "-I", "-c", script], capture_output=True, text=True,
                                 timeout=60, cwd=tempfile.gettempdir(),

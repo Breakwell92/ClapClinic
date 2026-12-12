@@ -125,6 +125,22 @@ def yaml_loader():
     class Loader(yaml.SafeLoader):
         yaml_implicit_resolvers = {}
 
+        def construct_mapping(self, node, deep=False):
+            # PyYAML keeps the last of a repeated key, so a second slack:
+            # block would quietly drop the first one's settings.
+            seen = set()
+            for key_node, _ in node.value:
+                key = self.construct_object(key_node, deep=deep)
+                try:
+                    repeated = key in seen
+                    seen.add(key)
+                except TypeError:  # an unhashable key; the parent reports it
+                    continue
+                if repeated:
+                    raise yaml.constructor.ConstructorError(
+                        None, None, f"'{key}' is set more than once", key_node.start_mark)
+            return super().construct_mapping(node, deep=deep)
+
     Loader.add_implicit_resolver(
         "tag:yaml.org,2002:bool", re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
         list("tTfF"))
@@ -133,18 +149,46 @@ def yaml_loader():
     return yaml, Loader
 
 
+# Inputs that are on or off. In the file they take true or false, so a
+# "yes" that would quietly leave them off is an error instead.
+BOOLEAN_INPUTS = {
+    "agent-prompt", "new-dependency-check", "exploit-signals", "fail-on-findings",
+    "ai-code-context", "create-pr", "ai-fix", "upload-sarif",
+}
+
+
 def config_value(value):
     """A setting's value as the text an input would hold, or raises
     ValueError. A list becomes comma separated, like a list input."""
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, str):
+        return value
     if isinstance(value, list):
         if any(isinstance(item, (list, dict)) or item is None for item in value):
             raise ValueError("a list here can only hold single values")
         return ",".join(config_value(item) for item in value)
     if isinstance(value, dict):
         raise ValueError("expected a single value or a list, not a section")
-    return str(value)
+    # Only an explicit tag (!!binary, !!set, !!int...) gets here.
+    raise ValueError("expected text, true or false, or a list, not a tagged value")
+
+
+def yaml_error(path, e):
+    """One line for a YAML error, with the line and column it was found at."""
+    problem = getattr(e, "problem", None)
+    mark = getattr(e, "problem_mark", None)
+    if not problem:
+        return f"{path} is not valid YAML: {' '.join(str(e).split())}"
+    where = f", line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+    if "constructor for the tag" in problem:
+        tag = problem.split("tag", 1)[1].strip().replace("tag:yaml.org,2002:", "!!")
+        return f"{path}{where}: unsupported tag {tag}; write plain values"
+    if problem.endswith("is set more than once"):
+        return f"{path}{where}: {problem}; keep one"
+    context = getattr(e, "context", None)
+    text = f"{context}, {problem}" if context else problem
+    return f"{path}{where}: not valid YAML: {' '.join(text.split())}"
 
 
 def load_config_file():
@@ -159,7 +203,10 @@ def load_config_file():
         CONFIG_ERRORS.append(f"Could not read {path}: {e}")
         return
     except yaml.YAMLError as e:
-        CONFIG_ERRORS.append(f"{path} is not valid YAML: {' '.join(str(e).split())}")
+        CONFIG_ERRORS.append(yaml_error(path, e))
+        return
+    except RecursionError:
+        CONFIG_ERRORS.append(f"{path} is nested too deeply to read")
         return
     if config is None:
         config = {}
@@ -171,16 +218,31 @@ def load_config_file():
     for section, key, _, _ in CONFIG_LAYOUT:
         by_key.setdefault(key, []).append(f"{section}.{key}" if section else key)
     by_input = {name: config_key(name) for _, _, name, _ in CONFIG_LAYOUT}
+    input_only = {name for _, _, name, allowed in CONFIG_LAYOUT if not allowed}
+
+    def refused(dotted, name):
+        return (f"{path}: '{dotted}' cannot be set in the config file; pass {name} to the "
+                "action from a secret or variable instead")
 
     def unknown(dotted, key):
+        if key in input_only:  # a credential by its input name: say no straight away
+            return refused(dotted, key)
         places = by_key.get(key, [])
         hint = by_input.get(key) or (places[0] if len(places) == 1 else None)
         return (f"{path}: unknown setting '{dotted}'"
                 + (f" (did you mean '{hint}'?)" if hint and hint != dotted else ""))
 
+    def name_of(key, where):
+        if isinstance(key, str):
+            return key
+        CONFIG_ERRORS.append(f"{path}: {where}a setting name must be text, not {key!r}")
+        return None
+
     entries = []
     for key, value in config.items():
-        key = str(key)
+        key = name_of(key, "")
+        if key is None:
+            continue
         if key in CONFIG_SECTIONS:
             if value is None:
                 continue
@@ -188,7 +250,10 @@ def load_config_file():
                 CONFIG_ERRORS.append(
                     f"{path}: '{key}' is a section; put its settings under it, indented")
                 continue
-            entries += [(key, str(k), v) for k, v in value.items()]
+            for k, v in value.items():
+                k = name_of(k, f"in '{key}', ")
+                if k is not None:
+                    entries.append((key, k, v))
         else:
             entries.append((None, key, value))
     for section, key, value in entries:
@@ -198,12 +263,12 @@ def load_config_file():
             continue
         name, allowed = layout[(section, key)]
         if not allowed:
-            CONFIG_ERRORS.append(
-                f"{path}: '{dotted}' cannot be set in the config file; pass {name} to the "
-                "action from a secret or variable instead"
-            )
+            CONFIG_ERRORS.append(refused(dotted, name))
             continue
         if value is None:
+            continue
+        if name in BOOLEAN_INPUTS and not isinstance(value, bool):
+            CONFIG_ERRORS.append(f"{path}: '{dotted}' must be true or false, not '{value}'")
             continue
         try:
             value = config_value(value)
@@ -219,7 +284,24 @@ def load_config_file():
 load_config_file()
 
 NOW = datetime.now(timezone.utc)
-LOOKBACK_DAYS = int(env("LOOKBACK_DAYS", "7"))
+
+
+def lookback_days():
+    value = env("LOOKBACK_DAYS", "7")
+    try:
+        days = int(value)
+        if days < 0:
+            raise ValueError
+        return days
+    except ValueError:
+        CONFIG_ERRORS.append(
+            f"lookback-days ({config_key('lookback-days')} in the config file) must be a "
+            f"whole number of days, not '{value}'; using 7"
+        )
+        return 7
+
+
+LOOKBACK_DAYS = lookback_days()
 
 
 def new_dependency_lookback():

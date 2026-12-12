@@ -66,7 +66,6 @@ permissions=("contents: read")
 
 # ---- Notifications
 channels=$(ask "Notification channels, comma separated (slack, jira, email, webhook, github-issue, google-sheets)" "slack")
-notify_json=""
 IFS=',' read -ra chosen <<< "$channels"
 for channel in ${chosen[@]+"${chosen[@]}"}; do
   channel=$(echo "$channel" | tr -d '[:space:]')
@@ -219,7 +218,7 @@ on_off() { # on_off true|false "line": the line, commented out when false
 # GitSwabbed settings. Anything set in the workflow's with: block wins.
 # Inside a section the service's name is dropped: slack.mention is the
 # slack-mention input. Credentials stay in secrets, never here.
-# Every setting: https://github.com/${ACTION%%@*}/blob/main/example-config.yml
+# Every setting: https://github.com/${ACTION%%@*}/blob/${ACTION##*@}/example-config.yml
 # Uncomment a line to use it.
 
 # Channels to notify: slack, jira, email, webhook, github-issue,
@@ -253,7 +252,7 @@ EOF
   echo
   echo "fixes:"
   echo "  # Open pull requests that update affected npm and Composer dependencies."
-  on_off $create_pr "  create-pr: true" | sed 's/^# /  # /; s/^  # \{0,1\}  create/  # create/'
+  if $create_pr; then echo "  create-pr: true"; else echo "  # create-pr: true"; fi
   if [ -n "$jira_key" ]; then
     printf '\njira:\n  project-key: %s\n  # labels: [security]\n' "$(yaml_str "$jira_key")"
   fi
