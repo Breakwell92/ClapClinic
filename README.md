@@ -68,14 +68,19 @@ gh extension install your-org/gh-clap-clinic
 gh clap-clinic init
 ```
 
-It asks which notification channels and AI route you want and whether to
-allow fix pull requests, then:
+It asks which notification channels (Slack, Jira, email, a webhook, GitHub
+issues, Google Sheets) and AI route you want and whether to allow fix pull
+requests, then:
 
 - writes `.github/workflows/clap-clinic.yml` and a starter
   `.github/clap-clinic.json`;
 - lists the secrets that setup needs and offers to set each one through the
   CLI, which is already signed in, so no tokens are typed into the installer
   or stored locally;
+- with fix pull requests, offers to turn on "Allow GitHub Actions to create
+  and approve pull requests" for the repo (Settings > Actions > General),
+  which needs admin access; it also sets the default workflow token to
+  read-only, since the generated workflow asks for the permissions it needs;
 - tells you to commit, push and run the workflow once.
 
 It will not overwrite an existing setup unless run with `--force`.

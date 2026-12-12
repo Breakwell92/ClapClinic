@@ -19,11 +19,16 @@ cat > "$out/bin/git" <<'STUB'
 [ "$1 $2" = "rev-parse --show-toplevel" ] && { printf '%s\n' "$STUB_REPO"; exit 0; }
 echo "stub git: unexpected $*" >&2; exit 1
 STUB
-# gh: setting secrets is declined in the answers, so any call is a failure.
+# gh: records every call, one per line, in <output dir>/gh-calls. "api"
+# succeeds unless STUB_GH_API_FAILS is set; anything else (setting secrets is
+# declined in the answers) fails.
 cat > "$out/bin/gh" <<'STUB'
 #!/bin/sh
+printf '%s\n' "$*" >> "$STUB_GH_LOG"
+[ "$1" = api ] && [ -z "${STUB_GH_API_FAILS:-}" ] && exit 0
 echo "stub gh: unexpected $*" >&2; exit 1
 STUB
+: > "$out/gh-calls"
 chmod +x "$out/bin/git" "$out/bin/gh"
 
-STUB_REPO="$out/repo" PATH="$out/bin:$PATH" bash "$installer" init
+STUB_REPO="$out/repo" STUB_GH_LOG="$out/gh-calls" PATH="$out/bin:$PATH" bash "$installer" init
