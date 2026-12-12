@@ -1329,8 +1329,13 @@ def select_channels():
             continue
         missing = [v for v in CHANNELS[name][0] if not env(v)]
         if missing:
-            errors.append(f"Channel '{name}' is selected but these inputs are not set: "
-                          f"{', '.join(input_name(v) for v in missing)}")
+            names = [input_name(v) for v in missing]
+            filable = [n for n in names if n in FILE_SETTINGS]
+            errors.append(
+                f"Channel '{name}' is selected but these settings are not set: "
+                f"{', '.join(names)}. Set them as action inputs"
+                + (f"; {', '.join(filable)} can also go in the config file" if filable else "")
+                + ".")
         elif name not in chosen:
             chosen.append(name)
     return chosen, errors

@@ -214,15 +214,26 @@ class SelectChannelsTest(unittest.TestCase):
         self.assertEqual(chosen, ["slack"])
         self.assertEqual(
             errors,
-            ["Channel 'jira' is selected but these inputs are not set: jira-email, jira-api-token"],
+            ["Channel 'jira' is selected but these settings are not set: jira-email, "
+             "jira-api-token. Set them as action inputs; jira-email can also go in the "
+             "config file."],
         )
 
+    def test_input_only_settings_do_not_mention_the_config_file(self):
+        _, errors = self.select("slack")
+        self.assertEqual(errors, ["Channel 'slack' is selected but these settings are not set: "
+                                  "slack-webhook-url. Set them as action inputs."])
+
     def test_missing_settings_are_named_by_inputs_that_set_them(self):
-        # action.yml maps each input to the env var the script reads; the
-        # error must name an input that really sets that var.
-        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                               "action.yml")) as f:
-            mapped = dict(re.findall(r"\n        ([A-Z][A-Z0-9_]*): \$\{\{ inputs\.([a-z0-9-]+) \}\}", f.read()))
+        # action.yml maps each input to the env var the script reads, in the
+        # env of the step that runs it; the error must name an input that
+        # really sets that var there.
+        from test_rename_compat import action_step
+        step = action_step("Triage with AI and notify")
+        env = step.split("\n      env:\n", 1)[1].split("\n      run:", 1)[0]
+        pairs = re.findall(r"^        ([A-Z][A-Z0-9_]*): \$\{\{ inputs\.([a-z0-9-]+) \}\}$", env, re.M)
+        mapped = dict(pairs)
+        self.assertEqual(len(mapped), len(pairs))  # no name mapped twice
         cc = load_git_swabbed(self, {})
         names = [v for required, _ in cc.CHANNELS.values() for v in required]
         self.assertIn("GH_TOKEN", names)
