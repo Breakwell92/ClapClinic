@@ -23,7 +23,7 @@ def done(stdout="", returncode=0):
 
 
 class CreateFixPrTest(ClapClinicTestCase):
-    env = {"LOOKBACK_DAYS": "7"}
+    env = {"LOOKBACK_DAYS": "7", "GH_TOKEN": "test-token", "GITHUB_REPOSITORY": "example/repo"}
 
     def setUp(self):
         super().setUp()
@@ -38,6 +38,7 @@ class CreateFixPrTest(ClapClinicTestCase):
         self.assertEqual(self.image_finding["key"], IMAGE_KEY)
 
         self.gh_calls = []
+        self.git_calls = []
         self.updates = []
         self.modified = "package-lock.json\n"
         for name, fake in (
@@ -52,6 +53,7 @@ class CreateFixPrTest(ClapClinicTestCase):
         self.addCleanup(patcher.stop)
 
     def fake_git(self, *args):
+        self.git_calls.append(args)
         if args[:2] == ("diff", "--name-only"):
             return done(self.modified)
         if args[:1] == ("ls-files",):
@@ -99,6 +101,14 @@ class CreateFixPrTest(ClapClinicTestCase):
         self.assertNotEqual(self.image_finding.get("status"), "fix pull request opened")
         self.assertEqual(self.title(), "Clap Clinic: update 1 vulnerable dependency")
         self.assertEqual(self.updates, [{"package-lock.json": {"left-pad"}}])
+
+    def test_branch_is_pushed_with_the_token_not_to_origin(self):
+        self.create([self.lock_finding], set())
+        pushes = [a for a in self.git_calls if "push" in a]
+        self.assertEqual(len(pushes), 1)
+        push = pushes[0]
+        self.assertNotIn("origin", push)
+        self.assertEqual(push[push.index("push") + 1], "https://github.com/example/repo.git")
 
     def test_finding_in_a_lockfile_that_was_not_updated_is_not_cleared(self):
         other = dict(self.lock_finding, key="GHSA-reqs-0000-0001|requests",

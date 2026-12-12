@@ -1030,6 +1030,28 @@ def run_updates(by_lock):
             print(f"::warning::{cmd[0]} update failed: {result.stderr.strip()[-400:]}")
 
 
+def push_branch(branch):
+    """Pushes branch to this repo with the github-token input (GH_TOKEN),
+    not whatever credential actions/checkout stored in .git/config. The
+    token goes in a header set for this one command only: it is not put in
+    the URL, printed, or written to disk."""
+    token = env("GH_TOKEN")
+    if not token:
+        raise RuntimeError("github-token is empty, so the branch cannot be pushed")
+    server = env("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    header = f"AUTHORIZATION: basic {basic}"
+    # An empty value clears any header checkout stored under the same keys,
+    # so only this token is sent. credential.helper= stops a stored helper.
+    return git(
+        "-c", "credential.helper=",
+        "-c", "http.extraheader=",
+        "-c", f"http.{server}/.extraheader=",
+        "-c", f"http.{server}/.extraheader={header}",
+        "push", f"{server}/{REPO}.git", f"HEAD:refs/heads/{branch}",
+    )
+
+
 def create_fix_pr(findings, triage):
     """Updates the affected lockfiles, optionally lets Claude Code fix what
     that could not, and opens a pull request. Returns its URL, or None if
@@ -1165,7 +1187,7 @@ def create_fix_pr(findings, triage):
         ),
         "git commit",
     )
-    must(git("push", "origin", branch), "git push")
+    must(push_branch(branch), "git push")
     count = len(resolved)
     cmd = [
         "gh", "pr", "create", "--head", branch,

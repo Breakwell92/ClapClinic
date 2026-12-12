@@ -1,0 +1,111 @@
+"""Offline tests for push_branch(): the fix PR branch is pushed with the
+github-token input, never with a credential stored in .git/config."""
+import base64
+import contextlib
+import io
+import os
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+# Lets this file run by its dotted name too (python3 -m unittest
+# tests.test_push_branch), not only through discover -s tests.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from helpers import ClapClinicTestCase
+
+TOKEN = "ghp_s3cretTokenValue123"
+BASIC = base64.b64encode(f"x-access-token:{TOKEN}".encode()).decode()
+
+
+class PushBranchTest(ClapClinicTestCase):
+    env = {"GH_TOKEN": TOKEN, "GITHUB_REPOSITORY": "example/repo"}
+
+    def push(self, returncode=0, stderr=""):
+        """Runs push_branch() with a fake git. Returns (argv, result, printed)."""
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, returncode, stdout="", stderr=stderr)
+
+        printed = io.StringIO()
+        with mock.patch.object(self.cc.subprocess, "run", side_effect=fake_run), \
+                contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+            result = self.cc.push_branch("clap-clinic/fix-1")
+        self.assertEqual(len(calls), 1)
+        return calls[0], result, printed.getvalue()
+
+    def config(self, argv):
+        """The -c settings, in order, as (key, value) pairs."""
+        pairs = []
+        for i, arg in enumerate(argv):
+            if arg == "-c":
+                key, _, value = argv[i + 1].partition("=")
+                pairs.append((key, value))
+        return pairs
+
+    def test_pushes_to_the_repo_url_not_origin(self):
+        argv, _, _ = self.push()
+        self.assertEqual(argv[0], "git")
+        self.assertNotIn("origin", argv)
+        i = argv.index("push")
+        self.assertEqual(argv[i + 1:], [
+            "https://github.com/example/repo.git", "HEAD:refs/heads/clap-clinic/fix-1",
+        ])
+
+    def test_sends_the_token_as_an_auth_header(self):
+        argv, _, _ = self.push()
+        self.assertIn(
+            ("http.https://github.com/.extraheader", f"AUTHORIZATION: basic {BASIC}"),
+            self.config(argv),
+        )
+
+    def test_stored_headers_and_helpers_are_cleared_first(self):
+        pairs = self.config(self.push()[0])
+        ours = pairs.index(("http.https://github.com/.extraheader", f"AUTHORIZATION: basic {BASIC}"))
+        cleared = pairs[:ours]
+        # The key actions/checkout writes, and the unscoped one, reset to empty.
+        self.assertIn(("http.https://github.com/.extraheader", ""), cleared)
+        self.assertIn(("http.extraheader", ""), cleared)
+        self.assertIn(("credential.helper", ""), pairs)
+
+    def test_token_is_never_in_the_url_or_printed(self):
+        argv, _, printed = self.push()
+        self.assertFalse(any(TOKEN in arg for arg in argv))
+        self.assertNotIn("@", argv[argv.index("push") + 1])
+        self.assertNotIn(TOKEN, printed)
+        self.assertNotIn(BASIC, printed)
+
+    def test_token_is_not_written_to_git_config(self):
+        # Only -c (this command only) is used, never `git config`.
+        argv, _, _ = self.push()
+        self.assertNotIn("config", argv)
+
+    def test_failure_is_returned_for_the_caller_without_the_token(self):
+        _, result, printed = self.push(returncode=128, stderr="remote: Permission denied")
+        self.assertEqual(result.returncode, 128)
+        self.assertNotIn(TOKEN, printed)
+
+    def test_watched_repository_and_server_are_used(self):
+        os.environ["WATCH_REPOSITORY"] = "other-org/api"
+        os.environ["GITHUB_SERVER_URL"] = "https://ghe.example.test/"
+        self.cc.REPO = "other-org/api"  # REPO is read when the module loads
+        argv, _, _ = self.push()
+        self.assertEqual(argv[argv.index("push") + 1], "https://ghe.example.test/other-org/api.git")
+        self.assertIn(
+            ("http.https://ghe.example.test/.extraheader", f"AUTHORIZATION: basic {BASIC}"),
+            self.config(argv),
+        )
+
+    def test_empty_token_is_an_error_and_nothing_runs(self):
+        os.environ["GH_TOKEN"] = ""
+        with mock.patch.object(self.cc.subprocess, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "github-token is empty"):
+                self.cc.push_branch("clap-clinic/fix-1")
+        run.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
