@@ -13,8 +13,11 @@ Google, AI or scanner services. Test it in a scratch repo before relying on it.
 1. **Scans** the repo's lockfiles with Google's
    [OSV-Scanner](https://github.com/google/osv-scanner) (npm, Composer, Python,
    Go, Rust, Ruby, Java, .NET and more), and optionally container images.
-2. **Filters** to advisories published in the last few days that it has not
-   already reported. Packages reported as malware are always reported.
+2. **Filters** to advisories published in the last 7 days (`lookback-days`)
+   that it has not already reported, plus advisories of any age for packages
+   added since the last run. Packages reported as malware are always
+   reported. The first run reports everything once (see
+   [Which advisories are reported](#which-advisories-are-reported)).
 3. **Adds exploit signals**: whether a flaw is on CISA's Known Exploited
    Vulnerabilities list, and its EPSS score. The most dangerous come first.
 4. **Triages with AI** (optional), using your own provider.
@@ -85,25 +88,109 @@ stand-in for the CLI, not yet as an installed extension.
 ### Across a whole organisation
 
 Use `example-org-workflow.yml` in one central repo; the other repos need no
-changes. Within a single organisation you can also offer the workflow as a
+changes. It also works on a personal account, where it watches that
+account's repos. Within an organisation you can also offer the workflow as a
 template: put it in the organisation's `.github` repo under
 `workflow-templates`, and it appears under "New workflow" in every repo.
+Workflow templates need an organisation; personal accounts do not have them.
+
+### Checking out with `persist-credentials: false`
+
+Both example workflows check out the repo with `persist-credentials: false`.
+Without it, `actions/checkout` leaves its token in `.git/config`, where
+anything that runs later in the job, including an AI fix, could read it.
+Clap Clinic does not need it: it pushes fix pull requests with its own
+`github-token` input. Keep the setting if you write your own workflow.
 
 ## Settings
 
 Credentials go in GitHub secrets and are passed to the action as inputs.
-Everything non-sensitive can either be an input or live in
-`.github/clap-clinic.json` in the repo; an input always wins. The file
-refuses credentials and the addresses credentials are sent to, so nobody who
-can edit it can redirect a token.
+Most other settings can either be an input or live in
+`.github/clap-clinic.json` in the repo; a non-empty input always wins. The
+file refuses credentials and the addresses credentials are sent to, so nobody
+who can edit it can redirect a token. It also refuses `scan-path`,
+`osv-scanner-version`, `repository` and `config-file`, which the action needs
+before it reads the file: pass those as inputs. A refused or unknown setting,
+or a file that is not valid JSON, is reported as an error and fails the job,
+which also stops the cache saving (see
+[Which advisories are reported](#which-advisories-are-reported)).
 
 | Group | Settings |
 | --- | --- |
-| Scanning | `lookback-days`, `new-dependency-check`, `new-dependency-lookback`, `scan-path`, `images`, `exploit-signals`, `fail-on-findings`, `osv-scanner-version` |
+| Scanning | `lookback-days` (default 7), `new-dependency-check`, `new-dependency-lookback`, `baseline`, `scan-path`, `images`, `exploit-signals`, `fail-on-findings`, `osv-scanner-version` |
 | AI | `ai-provider`, `ai-model`, `ai-api-key`, `ai-base-url`, `claude-code-oauth-token`, `ai-code-context` |
 | Fixes | `create-pr`, `ai-fix`, `ai-fix-allowed-tools`, `github-token` |
-| Notifications | `notify`, `agent-prompt`, then per channel: `slack-*`, `jira-*`, `smtp-*` and `email-*`, `issue-*`, `webhook-*`, `google-*` |
+| Notifications | `notify`, `agent-prompt` |
+| Slack | `slack-webhook-url`, `slack-mention` |
+| Jira | `jira-base-url`, `jira-email`, `jira-api-token`, `jira-project-key`, `jira-issue-type`, `jira-assignee-account-id`, `jira-labels` |
+| Email | `smtp-host`, `smtp-port`, `smtp-username`, `smtp-password`, `email-from`, `email-to` |
+| GitHub issue | `issue-assignees`, `issue-labels`, `issue-mention` |
+| Webhook | `webhook-url`, `webhook-auth-header` |
+| Google Sheets | `google-sheets-id`, `google-sheets-tab`, `google-service-account-json` |
 | Organisation-wide | `repository`, `config-file` |
+
+Each setting is described in `action.yml`.
+
+### Who can change the settings file
+
+The settings file cannot take credentials, but anyone who can edit
+`.github/clap-clinic.json` can change how Clap Clinic behaves, including:
+
+- which AI provider and model it uses, and whether it opens fix pull requests
+  and lets the AI change code (`ai-provider`, `ai-model`, `create-pr`,
+  `ai-fix`);
+- which tools the AI fix may use (`ai-fix-allowed-tools`): adding `Bash` lets
+  it run commands on the runner;
+- where advisory details go, for channels whose credentials are set
+  (`email-to`, `jira-project-key`, `issue-*`).
+
+Protect the default branch and require a review for changes under
+`.github/`: add a CODEOWNERS entry such as `/.github/ @your-org/security` (or
+a person, on a personal account) and turn on "Require review from Code
+Owners" in the branch protection rule. For tighter control, pass these
+settings as inputs from repository or organisation variables; an input wins
+over the file, but only when it is set, so an empty variable falls back to
+the file.
+
+With the all-repos workflow, each watched repo's own settings file is read
+and used with the central workflow's secrets and token, so anyone who can
+merge into a watched repo can change these settings for it. Set the ones
+that matter as inputs in the central workflow.
+
+## Which advisories are reported
+
+- **Normal runs** report advisories published in the last `lookback-days`
+  (default 7) that have not been reported before, and installed malware
+  whatever its age.
+- **New dependencies.** A package or version added since the last run is
+  checked against advisories of any age (`new-dependency-check`, on by
+  default), or as far back as `new-dependency-lookback`. So an advisory from
+  years ago can show up the day someone adds the package. These are labelled
+  "NEW DEPENDENCY" in the message, and the title counts them.
+- **The first run** reports every current advisory once, whatever its age, so
+  existing problems show up at install. This is the `baseline` setting:
+  `auto` (the default) does it when there is no package snapshot from an
+  earlier run; `false` never does; `true` does it on every run while set, so
+  set it for one run to re-baseline. The title says "first scan" or
+  "baseline scan". A re-baseline still leaves out what was reported in the
+  last 30 days, which the seen list remembers.
+- **Repeats.** The list of reported advisories and the package snapshot live
+  in the Actions cache, which is only saved when the job succeeds. So an
+  occasional repeat alert is expected: after a failed delivery, and when
+  the cache is evicted after 7 days without a run, which also makes the next
+  run a first run that reports everything again.
+- **`fail-on-findings`** fails the job whenever something is reported, so
+  nothing is cached and the same alert repeats on every run: a recent
+  advisory until it is older than `lookback-days`, and an old advisory in a
+  new dependency until it is fixed.
+- **`fail-on-findings` on a first run** fails the job only for what a normal
+  run would report (a recent advisory, malware or a new dependency), so the
+  cache is still saved. While one of those is present, each run fails, the
+  cache is not saved, and the whole first-run report repeats.
+- A first run with no notification channel configured, or before the repo has
+  any lockfiles, still counts as the first run: the next run does not report
+  everything again. Lockfiles added later are checked as new dependencies
+  (unless `new-dependency-check` is off).
 
 ## Connecting an AI
 
@@ -119,9 +206,12 @@ notification, for handing the work to a coding agent of your own.
 
 ## Fix pull requests
 
-`create-pr: true` updates npm and Composer lockfiles within your existing
-version ranges, re-scans, and opens a pull request only if an advisory was
-cleared. `ai-fix: true` (Claude Code only) then lets the AI change version
+`create-pr: true` updates npm (`package-lock.json`) and Composer
+(`composer.lock`) lockfiles within your existing version ranges, re-scans, and
+opens a pull request only if an advisory was cleared. Advisories in other
+ecosystems (Python, Go, Ruby and so on) and in container images are reported
+but not fixed. On a first run the pull request covers every fixable
+advisory found. `ai-fix: true` (Claude Code only) then lets the AI change version
 constraints and code for whatever is left; the pull request lists the files it
 changed.
 
@@ -148,6 +238,17 @@ changed.
 - With a Claude subscription token, Claude Code also loads hooks and MCP
   servers configured in the scanned repo.
 - Brand-new advisories often have no EPSS score for a day or so.
+- osv-scanner is pinned to v2.7.1 (`osv-scanner-version`), and the download is
+  checked against the release's published SHA-256 checksums. Claude Code is
+  pinned to version 2.1.346.
+- The AI triage, the AI fix and the `agent-prompt` prompt cover at most the
+  30 most urgent findings, so a large first run stays within a model's
+  limits. The workflow run summary, email, webhook and Google Sheets get
+  every finding; Slack, Jira and GitHub issue messages are cut to fit each
+  service's size limit and link to the run for the rest.
+- The Google Sheets log has a "New dependency" column at the end (column O).
+  A sheet that already had a header row does not get the new heading: type
+  "New dependency" into O1.
 - Malware reports can be false positives; check a fresh one before acting.
 - The action versions used (`actions/checkout@v4`, `actions/cache@v4`) have
   not been checked against the latest releases.
