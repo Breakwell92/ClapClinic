@@ -1,0 +1,32 @@
+{
+  "results": [
+    {
+      "source": {"path": "/github/workspace/package-lock.json", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "left-pad", "version": "1.0.0", "ecosystem": "npm"},
+          "groups": [{"ids": ["GHSA-fres-h000-0001"], "aliases": ["GHSA-fres-h000-0001"], "max_severity": "7.5"}],
+          "vulnerabilities": [
+            {
+              "id": "GHSA-fres-h000-0001",
+              "summary": "Fresh advisory in left-pad",
+              "details": "Published yesterday.",
+              "published": "2026-12-09T08:00:00Z",
+              "modified": "2026-12-09T08:00:00Z",
+              "affected": [
+                {
+                  "package": {"name": "left-pad", "ecosystem": "npm"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.3.0"}]}]
+                },
+                {
+                  "package": {"name": "right-pad", "ecosystem": "npm"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "9.9.9"}]}]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "results": [
+    {
+      "source": {"path": "/github/workspace/go.mod", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "golang.org/x/net", "version": "0.17.0", "ecosystem": "Go"},
+          "groups": [
+            {
+              "ids": ["GHSA-pair-0000-0001", "CVE-2026-99999"],
+              "aliases": ["GHSA-pair-0000-0001", "CVE-2026-99999"],
+              "max_severity": "8.2"
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "id": "GHSA-pair-0000-0001",
+              "aliases": ["CVE-2026-99999"],
+              "summary": "HTTP/2 issue in x/net",
+              "published": "2026-12-08T10:00:00Z",
+              "modified": "2026-12-08T10:00:00Z",
+              "database_specific": {"severity": "HIGH"},
+              "affected": [
+                {
+                  "package": {"name": "golang.org/x/net", "ecosystem": "Go"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "0.23.0"}]}]
+                }
+              ]
+            },
+            {
+              "id": "CVE-2026-99999",
+              "aliases": ["GHSA-pair-0000-0001"],
+              "summary": "HTTP/2 issue in x/net",
+              "published": "2026-12-08T11:00:00Z",
+              "modified": "2026-12-08T11:00:00Z",
+              "affected": [
+                {
+                  "package": {"name": "golang.org/x/net", "ecosystem": "Go"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "0.23.0"}]}]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

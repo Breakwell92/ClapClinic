@@ -1,0 +1,51 @@
+{
+  "results": [
+    {
+      "source": {"path": "/lib/apk/db/installed", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {
+            "name": "openssl",
+            "version": "3.1.4-r0",
+            "ecosystem": "Alpine:v3.19",
+            "image_origin_details": {"index": 0}
+          },
+          "groups": [{"ids": ["ALPINE-CVE-2026-11111"], "aliases": ["ALPINE-CVE-2026-11111", "CVE-2026-11111"], "max_severity": "9.8"}],
+          "vulnerabilities": [
+            {
+              "id": "ALPINE-CVE-2026-11111",
+              "aliases": ["CVE-2026-11111"],
+              "summary": "OpenSSL issue in the base image",
+              "published": "2026-12-09T00:00:00Z",
+              "modified": "2026-12-09T00:00:00Z",
+              "affected": [
+                {
+                  "package": {"name": "openssl", "ecosystem": "Alpine:v3.19"},
+                  "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.1.5-r0"}]}]
+                }
+              ]
+            },
+            {
+              "id": "ALPINE-CVE-2021-22222",
+              "aliases": ["CVE-2021-22222"],
+              "summary": "Old OpenSSL issue",
+              "published": "2021-05-01T00:00:00Z",
+              "modified": "2021-05-01T00:00:00Z",
+              "affected": [
+                {
+                  "package": {"name": "openssl", "ecosystem": "Alpine:v3.19"},
+                  "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.1.5-r0"}]}]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "image_metadata": {
+    "os": "Alpine Linux v3.19",
+    "layer_metadata": [{"diff_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "command": "ADD file:abc in /"}],
+    "base_images": [[{"name": "alpine"}]]
+  }
+}
