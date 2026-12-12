@@ -1,8 +1,8 @@
 """Shared helpers for the offline tests.
 
-clap_clinic reads environment variables and the config file when it is
+git_swabbed reads environment variables and the config file when it is
 imported, and keeps the results in module globals (NOW, LOOKBACK_DAYS,
-SCAN_FILE, SEEN_FILE, ...). load_clap_clinic() gives each test a fresh copy
+SCAN_FILE, SEEN_FILE, ...). load_git_swabbed() gives each test a fresh copy
 of the module, imported in a temporary working directory with a controlled
 environment and a fixed clock.
 """
@@ -35,14 +35,14 @@ def fixture(name):
     return os.path.join(FIXTURES, name)
 
 
-def load_clap_clinic(test, env=None, now=FIXED_NOW):
-    """Imports a fresh clap_clinic for one test and returns it.
+def load_git_swabbed(test, env=None, now=FIXED_NOW):
+    """Imports a fresh git_swabbed for one test and returns it.
 
     The test runs in an empty temporary directory, with no config file and
     only the environment variables given in env. Everything is undone by the
     test's cleanups.
     """
-    tmp = tempfile.mkdtemp(prefix="clap-clinic-test-")
+    tmp = tempfile.mkdtemp(prefix="git-swabbed-test-")
     test.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
 
     old_cwd = os.getcwd()
@@ -61,18 +61,18 @@ def load_clap_clinic(test, env=None, now=FIXED_NOW):
     os.environ["CONFIG_FILE"] = "none"  # never read a real config file
     os.environ.update(env or {})
 
-    import clap_clinic
+    import git_swabbed
 
-    module = importlib.reload(clap_clinic)
+    module = importlib.reload(git_swabbed)
     module.NOW = now
     test.tmpdir = tmp
     return module
 
 
-class ClapClinicTestCase(unittest.TestCase):
-    """Loads a fresh clap_clinic as self.cc before each test."""
+class GitSwabbedTestCase(unittest.TestCase):
+    """Loads a fresh git_swabbed as self.cc before each test."""
 
     env = None
 
     def setUp(self):
-        self.cc = load_clap_clinic(self, self.env)
+        self.cc = load_git_swabbed(self, self.env)

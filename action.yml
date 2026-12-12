@@ -1,4 +1,4 @@
-name: Clap Clinic
+name: GitSwabbed
 description: >
   Finds security advisories published in the last few days that affect this
   repo's dependencies, triages them with an AI model of your choice, and
@@ -20,7 +20,7 @@ inputs:
       same names as these inputs. An input given here always wins over the
       file. Credentials and the addresses they are sent to are not accepted
       from the file. Use "none" to ignore the file.
-    default: .github/clap-clinic.json
+    default: .github/git-swabbed.json
   lookback-days:
     description: How many days back to look for newly published advisories. Default 7.
     default: ""
@@ -222,7 +222,7 @@ inputs:
   jira-labels:
     description: >
       Labels for the Jira issue, comma separated. Useful as an automation
-      trigger. Default security,clap-clinic.
+      trigger. Default security,clap-clinic (kept from before the rename until v2).
     default: ""
   jira-email:
     description: Email of the Jira account that owns the API token.
@@ -277,9 +277,39 @@ runs:
     - name: Restore list of advisories already reported
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
+        path: .git-swabbed
+        # The / after the repository ends the prefix: with a - instead,
+        # org/app would also match org/app-web's list.
+        key: git-swabbed-seen-${{ inputs.repository }}/${{ github.run_id }}
+        restore-keys: git-swabbed-seen-${{ inputs.repository }}/
+
+    # Before the rename from Clap Clinic the list was cached as .clap-clinic.
+    # When there is no list under the new name yet, restore the old one and
+    # move it, so nothing is reported twice. The cache step above saves it
+    # under the new name at the end of the job.
+    # Old keys had no end marker after the repository, so in an org workflow
+    # this can pick up the list of a repo whose name starts with this one's
+    # (org/app-web for org/app). It runs once, and the worst case is the same
+    # as before the rename. If the restore above fails for a passing cache
+    # error while the old cache still exists (7 days after its last use),
+    # the old list is used for that run, and some advisories reported since
+    # the upgrade can be reported again.
+    - name: Restore the list saved under the old name
+      if: hashFiles('.git-swabbed/**') == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
         path: .clap-clinic
         key: clap-clinic-seen-${{ inputs.repository }}-${{ github.run_id }}
         restore-keys: clap-clinic-seen-${{ inputs.repository }}-
+
+    - name: Move the old list to the new name
+      if: hashFiles('.git-swabbed/**') == ''
+      shell: bash
+      run: |
+        if [ -d .clap-clinic ] && [ ! -e .git-swabbed ]; then
+          mv .clap-clinic .git-swabbed
+          echo "Moved the list of reported advisories from .clap-clinic to .git-swabbed."
+        fi
 
     - name: Install osv-scanner
       shell: bash
@@ -289,7 +319,7 @@ runs:
         case "$RUNNER_OS" in
           Linux) os=linux ;;
           macOS) os=darwin ;;
-          *) echo "::error::clap-clinic supports Linux and macOS runners only"; exit 1 ;;
+          *) echo "::error::git-swabbed supports Linux and macOS runners only"; exit 1 ;;
         esac
         case "$RUNNER_ARCH" in
           X64) arch=amd64 ;;
@@ -359,7 +389,7 @@ runs:
         BASELINE: ${{ inputs.baseline }}
         FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         SCAN_FILE: ${{ runner.temp }}/osv-results.json
-        SEEN_FILE: .clap-clinic/seen.json
+        SEEN_FILE: .git-swabbed/seen.json
         AI_PROVIDER: ${{ inputs.ai-provider }}
         AI_MODEL: ${{ inputs.ai-model }}
         AI_API_KEY: ${{ inputs.ai-api-key }}
@@ -399,4 +429,4 @@ runs:
         SMTP_PASSWORD: ${{ inputs.smtp-password }}
         EMAIL_FROM: ${{ inputs.email-from }}
         EMAIL_TO: ${{ inputs.email-to }}
-      run: python3 "$GITHUB_ACTION_PATH/clap_clinic.py"
+      run: python3 "$GITHUB_ACTION_PATH/git_swabbed.py"

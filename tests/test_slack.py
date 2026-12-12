@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import ClapClinicTestCase, load_clap_clinic
+from helpers import GitSwabbedTestCase, load_git_swabbed
 
 CLASSIC = "https://hooks.slack.com/services/T000/B000/xyz"
 WORKFLOW = "https://hooks.slack.com/triggers/T000/123/abc"
@@ -20,7 +20,7 @@ RUN_ENV = {
     "GITHUB_RUN_ID": "123",
 }
 RUN_URL = "https://github.com/example/repo/actions/runs/123"
-TITLE = "Clap Clinic: first scan, 89 existing advisories affecting example/repo"
+TITLE = "GitSwabbed: first scan, 89 existing advisories affecting example/repo"
 PR_URL = "https://github.com/example/repo/pull/5"
 NOTE = f"... truncated. Full list: {RUN_URL}"
 
@@ -46,7 +46,7 @@ def sandbox_findings():
     return log4j + django + axios + lodash + guzzle
 
 
-class SlackTestCase(ClapClinicTestCase):
+class SlackTestCase(GitSwabbedTestCase):
     env = dict(RUN_ENV, SLACK_WEBHOOK_URL=CLASSIC)
 
     def send(self, findings=None, triage=None, pr_url=PR_URL, prompt=""):
@@ -256,7 +256,7 @@ class WorkflowTriggerMaxLengthTest(SlackTestCase):
         self.assertEqual(len(payload["text"]), 5000)
 
 
-class SlackUrlTest(ClapClinicTestCase):
+class SlackUrlTest(GitSwabbedTestCase):
     def test_workflow_urls_are_recognised(self):
         for url, expected in [
             (WORKFLOW, True),
@@ -272,9 +272,9 @@ class SlackUrlTest(ClapClinicTestCase):
                 self.assertIs(self.cc.is_slack_workflow(url), expected)
 
 
-class SlackMaxLengthSettingTest(ClapClinicTestCase):
+class SlackMaxLengthSettingTest(GitSwabbedTestCase):
     def test_a_bad_value_at_startup_is_a_config_error(self):
-        cc = load_clap_clinic(self, {"SLACK_MAX_LENGTH": "lots"})
+        cc = load_git_swabbed(self, {"SLACK_MAX_LENGTH": "lots"})
         self.assertIsNone(cc.SLACK_MAX_LENGTH)
         self.assertTrue(any("slack-max-length" in e for e in cc.CONFIG_ERRORS))
 
@@ -296,10 +296,10 @@ class SlackMaxLengthSettingTest(ClapClinicTestCase):
 
     def test_setting_can_come_from_the_config_file(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "clap-clinic.json")
+            path = os.path.join(tmp, "git-swabbed.json")
             with open(path, "w") as f:
                 json.dump({"slack-max-length": 2000}, f)
-            cc = load_clap_clinic(self, {"CONFIG_FILE": path})
+            cc = load_git_swabbed(self, {"CONFIG_FILE": path})
         self.assertEqual(cc.SLACK_MAX_LENGTH, 2000)
         self.assertEqual(cc.CONFIG_ERRORS, [])
 

@@ -11,7 +11,7 @@ from unittest import mock
 # tests.test_google_sheets), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import ClapClinicTestCase, load_clap_clinic
+from helpers import GitSwabbedTestCase, load_git_swabbed
 
 BASE = "https://sheets.example.invalid/v4/spreadsheets/sheet-id/values/"
 
@@ -38,14 +38,14 @@ def finding():
     }
 
 
-class SheetRangeTest(ClapClinicTestCase):
+class SheetRangeTest(GitSwabbedTestCase):
     def urls(self, tab=None):
         """Returns the read URL (header check) and the append URL."""
         env = {"GOOGLE_SHEETS_ID": "sheet-id",
                "GOOGLE_SHEETS_API": "https://sheets.example.invalid/v4/spreadsheets"}
         if tab is not None:
             env["GOOGLE_SHEETS_TAB"] = tab
-        cc = load_clap_clinic(self, env)
+        cc = load_git_swabbed(self, env)
         read, posted = [], []
 
         def urlopen(req, timeout=None):

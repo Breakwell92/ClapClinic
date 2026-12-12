@@ -9,10 +9,10 @@ from datetime import timedelta
 # tests.test_findings), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import FIXED_NOW, ClapClinicTestCase, fixture
+from helpers import FIXED_NOW, GitSwabbedTestCase, fixture
 
 
-class LoadFindingsTest(ClapClinicTestCase):
+class LoadFindingsTest(GitSwabbedTestCase):
     env = {"LOOKBACK_DAYS": "7"}
 
     def load(self, name, seen=None, label=None):
@@ -188,20 +188,20 @@ class LoadFindingsTest(ClapClinicTestCase):
         self.assertEqual(len(self.cc.load_findings({})), 1)
 
 
-class SeenListTest(ClapClinicTestCase):
+class SeenListTest(GitSwabbedTestCase):
     def write_seen(self, data):
         os.makedirs(os.path.dirname(self.cc.SEEN_FILE), exist_ok=True)
         with open(self.cc.SEEN_FILE, "w") as f:
             json.dump(data, f)
 
     def test_default_location(self):
-        self.assertEqual(self.cc.SEEN_FILE, ".clap-clinic/seen.json")
+        self.assertEqual(self.cc.SEEN_FILE, ".git-swabbed/seen.json")
 
     def test_missing_file_gives_empty_list(self):
         self.assertEqual(self.cc.load_seen(), {})
 
     def test_unreadable_file_gives_empty_list(self):
-        os.makedirs(".clap-clinic")
+        os.makedirs(".git-swabbed")
         with open(self.cc.SEEN_FILE, "w") as f:
             f.write("not json")
         self.assertEqual(self.cc.load_seen(), {})
@@ -215,7 +215,7 @@ class SeenListTest(ClapClinicTestCase):
     def test_save_then_load_round_trips(self):
         seen = {"GHSA-fres-h000-0001|left-pad": FIXED_NOW.isoformat()}
         self.cc.save_seen(seen)
-        self.assertTrue(os.path.isfile(".clap-clinic/seen.json"))
+        self.assertTrue(os.path.isfile(".git-swabbed/seen.json"))
         self.assertEqual(self.cc.load_seen(), seen)
 
     def test_save_creates_nested_directory_from_setting(self):
@@ -225,7 +225,7 @@ class SeenListTest(ClapClinicTestCase):
         self.assertTrue(os.path.isfile(cc.SEEN_FILE))
 
 
-class SeenFileSettingTest(ClapClinicTestCase):
+class SeenFileSettingTest(GitSwabbedTestCase):
     env = {"SEEN_FILE": "custom/seen.json", "SCAN_FILE": "custom-scan.json", "LOOKBACK_DAYS": "3"}
 
     def test_settings_come_from_the_environment(self):

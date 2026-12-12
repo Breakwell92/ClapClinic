@@ -13,13 +13,13 @@ from unittest import mock
 # tests.test_remaining_keys), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import ClapClinicTestCase, fixture
+from helpers import GitSwabbedTestCase, fixture
 
 # alias_pair.json: golang.org/x/net with GHSA-pair-0000-0001, alias CVE-2026-99999.
 PAIR_KEYS = {"GHSA-pair-0000-0001|golang.org/x/net", "CVE-2026-99999|golang.org/x/net"}
 
 
-class RemainingKeysTest(ClapClinicTestCase):
+class RemainingKeysTest(GitSwabbedTestCase):
     env = {"OSV_SCANNER": "/usr/local/bin/osv-scanner"}
 
     def rescan(self, returncode, report=None, stderr="", raw=None):

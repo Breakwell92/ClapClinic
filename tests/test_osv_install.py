@@ -53,7 +53,7 @@ def sha256(data):
 
 class InstallStepTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="clap-clinic-install-")
+        self.tmp = tempfile.mkdtemp(prefix="git-swabbed-install-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.release = os.path.join(self.tmp, "release")
         self.runner_temp = os.path.join(self.tmp, "runner")

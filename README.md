@@ -1,4 +1,4 @@
-# Clap Clinic
+# GitSwabbed
 
 A GitHub Action that checks a repo's dependencies every day against newly
 published security advisories, works out which ones matter, and tells your team
@@ -7,6 +7,36 @@ where they already work.
 **Status: prototype.** Every part has passed local tests against stand-in
 services, but nothing has yet run on GitHub or against the real Slack, Jira,
 Google, AI or scanner services. Test it in a scratch repo before relying on it.
+
+**Renamed from Clap Clinic in v1.1.0.** Repos set up under the old name keep
+working on `@v1` with no changes:
+
+- `uses: Breakwell92/ClapClinic@v1` still works: GitHub redirects the old repo
+  name.
+- `.github/clap-clinic.json` is still read when `.github/git-swabbed.json` is
+  not there.
+- The list of advisories already reported, cached as `.clap-clinic` before
+  the rename, is moved to `.git-swabbed` on the first run, so nothing is
+  reported twice.
+- Two values other systems may match on keep their old form until v2: the
+  webhook `event` (`clap_clinic.findings`) and the default Jira labels
+  (`security,clap-clinic`).
+- The installer won't add a second workflow next to an old
+  `.github/workflows/clap-clinic.yml`.
+
+Two things do change, so check any filters or rules that match on them:
+
+- Notification titles and fix pull request titles start with `GitSwabbed:`
+  instead of `Clap Clinic:`. That includes email subjects, Jira summaries,
+  GitHub issue titles and Slack's `title` and `text`.
+- Fix branches are named `git-swabbed/fix-…` instead of `clap-clinic/fix-…`.
+
+The redirect from the old repo name lasts only while no new repo takes the
+name `Breakwell92/ClapClinic`. Switch your workflows to
+`Breakwell92/GitSwabbed@v1` when you can.
+
+To switch to the new names, rename the config file and workflow file. Secret
+and variable names are your own choice, so the old ones can stay.
 
 ## What it does
 
@@ -32,32 +62,32 @@ With no AI configured it still works and sends the plain list.
 | File | Purpose |
 | --- | --- |
 | `action.yml` | The action: every setting, with a description. |
-| `clap_clinic.py` | The logic. Python standard library only. |
+| `git_swabbed.py` | The logic. Python standard library only. |
 | `example-workflow.yml` | Add to a repo to have it watched. |
 | `example-org-workflow.yml` | One workflow that watches every repo in an organisation. |
-| `example-config.json` | Sample `.github/clap-clinic.json` settings file. |
-| `installer/gh-clap-clinic` | GitHub CLI extension that sets the action up in a repo. |
+| `example-config.json` | Sample `.github/git-swabbed.json` settings file. |
+| `installer/gh-git-swabbed` | GitHub CLI extension that sets the action up in a repo. |
 
 ## Publishing the action
 
-The action is published from this repo, `Breakwell92/ClapClinic`, and
-workflows refer to it as `Breakwell92/ClapClinic@v1`; the examples and the
+The action is published from this repo, `Breakwell92/GitSwabbed`, and
+workflows refer to it as `Breakwell92/GitSwabbed@v1`; the examples and the
 installer already do. That works once the first release is tagged `v1`; until
-then, and until `Breakwell92/gh-clap-clinic` exists for the installer, these
+then, and until `Breakwell92/gh-git-swabbed` exists for the installer, these
 names do not resolve. To run your own copy, put `action.yml` and
-`clap_clinic.py` at the root of your own repo, tag a release `v1`, and use
+`git_swabbed.py` at the root of your own repo, tag a release `v1`, and use
 `<owner>/<repo>@v1` instead. For a private repo, allow access from other
 repos in its Actions settings.
 
 ## Installing in a repo
 
-There are two ways to add Clap Clinic to a repo you want watched.
+There are two ways to add GitSwabbed to a repo you want watched.
 
 ### Option 1: copy the files
 
-1. Copy `example-workflow.yml` to `.github/workflows/clap-clinic.yml`. It
-   uses `Breakwell92/ClapClinic@v1`; change that only to run your own copy.
-2. Optionally copy `example-config.json` to `.github/clap-clinic.json` and
+1. Copy `example-workflow.yml` to `.github/workflows/git-swabbed.yml`. It
+   uses `Breakwell92/GitSwabbed@v1`; change that only to run your own copy.
+2. Optionally copy `example-config.json` to `.github/git-swabbed.json` and
    edit it. Without it, the defaults apply.
 3. Add a `SLACK_WEBHOOK_URL` secret (or the details for another channel).
 4. Run the workflow by hand from the Actions tab to check it works.
@@ -68,16 +98,16 @@ For anyone with [GitHub's command-line tool](https://cli.github.com), run
 these from inside a local copy of the repo:
 
 ```
-gh extension install Breakwell92/gh-clap-clinic
-gh clap-clinic init
+gh extension install Breakwell92/gh-git-swabbed
+gh git-swabbed init
 ```
 
 It asks which notification channels (Slack, Jira, email, a webhook, GitHub
 issues, Google Sheets) and AI route you want and whether to allow fix pull
 requests, then:
 
-- writes `.github/workflows/clap-clinic.yml` and a starter
-  `.github/clap-clinic.json`;
+- writes `.github/workflows/git-swabbed.yml` and a starter
+  `.github/git-swabbed.json`;
 - lists the secrets that setup needs and offers to set each one through the
   CLI, which is already signed in, so no tokens are typed into the installer
   or stored locally;
@@ -92,10 +122,10 @@ requests, then:
 
 It will not overwrite an existing setup unless run with `--force`.
 
-To publish the installer, put `installer/gh-clap-clinic` at the root of a
-separate repo named `gh-clap-clinic` (here `Breakwell92/gh-clap-clinic`) and
-keep it executable. It sets up `Breakwell92/ClapClinic@v1`; set
-`CLAP_CLINIC_ACTION` when running it to use another copy. It has been tested
+To publish the installer, put `installer/gh-git-swabbed` at the root of a
+separate repo named `gh-git-swabbed` (here `Breakwell92/gh-git-swabbed`) and
+keep it executable. It sets up `Breakwell92/GitSwabbed@v1`; set
+`GIT_SWABBED_ACTION` when running it to use another copy. It has been tested
 locally with a stand-in for the CLI, not yet as an installed extension.
 
 ### Across a whole organisation
@@ -112,14 +142,14 @@ Workflow templates need an organisation; personal accounts do not have them.
 Both example workflows check out the repo with `persist-credentials: false`.
 Without it, `actions/checkout` leaves its token in `.git/config`, where
 anything that runs later in the job, including an AI fix, could read it.
-Clap Clinic does not need it: it pushes fix pull requests with its own
+GitSwabbed does not need it: it pushes fix pull requests with its own
 `github-token` input. Keep the setting if you write your own workflow.
 
 ## Settings
 
 Credentials go in GitHub secrets and are passed to the action as inputs.
 Most other settings can either be an input or live in
-`.github/clap-clinic.json` in the repo; a non-empty input always wins. The
+`.github/git-swabbed.json` in the repo; a non-empty input always wins. The
 file refuses credentials and the addresses credentials are sent to, so nobody
 who can edit it can redirect a token. For the same reason it refuses
 `smtp-tls`, which decides whether the SMTP password is encrypted. It also
@@ -148,7 +178,7 @@ Each setting is described in `action.yml`.
 ### Who can change the settings file
 
 The settings file cannot take credentials, but anyone who can edit
-`.github/clap-clinic.json` can change how Clap Clinic behaves, including:
+`.github/git-swabbed.json` can change how GitSwabbed behaves, including:
 
 - which AI provider and model it uses, and whether it opens fix pull requests
   and lets the AI change code (`ai-provider`, `ai-model`, `create-pr`,
@@ -239,7 +269,8 @@ changed.
 ## Hand-offs to your own automation
 
 - **Jira**: `jira-assignee-account-id` and `jira-labels`, for automations that
-  act on assignment or labels.
+  act on assignment or labels. The default labels are `security,clap-clinic`,
+  kept from before the rename until v2.
 - **Slack**: `slack-mention` to ping a person or bot. Slack gets a short
   overview rather than the full list: counts by severity, the fix pull
   request, then the AI triage or one line per affected package (most urgent
@@ -263,6 +294,8 @@ changed.
   inside Slack is not reported back to the action.
 - **GitHub issue**: `issue-assignees`, `issue-labels`, `issue-mention`.
 - **Webhook**: the findings as JSON to any URL, including the agent prompt.
+  Its `event` is `clap_clinic.findings`, kept from before the rename until
+  v2.
 - **Google Sheets**: one row per finding as a running log.
 
 ## Good to know

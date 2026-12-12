@@ -10,7 +10,7 @@ import unittest
 # tests.test_config_and_channels), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import load_clap_clinic
+from helpers import load_git_swabbed
 
 
 # Credentials, the addresses they are sent to, and settings needed before the
@@ -27,16 +27,16 @@ class ConfigFileTestCase(unittest.TestCase):
     def write_config(self, content):
         """Writes a config file outside the test's working directory and
         returns its path. content is dumped as JSON unless it is a string."""
-        folder = tempfile.mkdtemp(prefix="clap-clinic-config-")
+        folder = tempfile.mkdtemp(prefix="git-swabbed-config-")
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
-        path = os.path.join(folder, "clap-clinic.json")
+        path = os.path.join(folder, "git-swabbed.json")
         with open(path, "w") as f:
             f.write(content if isinstance(content, str) else json.dumps(content))
         return path
 
     def load(self, content, env=None):
         config = self.write_config(content)
-        return load_clap_clinic(self, {"CONFIG_FILE": config, **(env or {})}), config
+        return load_git_swabbed(self, {"CONFIG_FILE": config, **(env or {})}), config
 
 
 class LoadConfigFileTest(ConfigFileTestCase):
@@ -50,7 +50,7 @@ class LoadConfigFileTest(ConfigFileTestCase):
     def test_input_only_list_is_unchanged(self):
         # Written out here so that moving a credential out of INPUT_ONLY
         # (letting a committed config file set it) fails a test.
-        self.assertEqual(load_clap_clinic(self).INPUT_ONLY, EXPECTED_INPUT_ONLY)
+        self.assertEqual(load_git_swabbed(self).INPUT_ONLY, EXPECTED_INPUT_ONLY)
 
     def test_every_input_only_key_is_rejected(self):
         for key in sorted(EXPECTED_INPUT_ONLY):
@@ -105,9 +105,9 @@ class LoadConfigFileTest(ConfigFileTestCase):
         self.assertEqual(os.environ.get("SMTP_PORT"), "2525")
 
     def test_config_file_none_ignores_the_file(self):
-        cc = load_clap_clinic(self)
+        cc = load_git_swabbed(self)
         os.makedirs(".github")
-        with open(os.path.join(".github", "clap-clinic.json"), "w") as f:
+        with open(os.path.join(".github", "git-swabbed.json"), "w") as f:
             json.dump({"slack-mention": "@here", "bogus": 1}, f)
 
         # Control: without CONFIG_FILE the default path is read.
@@ -147,7 +147,7 @@ class LoadConfigFileTest(ConfigFileTestCase):
                 self.assertNotIn("SLACK_MENTION", os.environ)
 
     def test_missing_default_file_is_not_an_error(self):
-        cc = load_clap_clinic(self)
+        cc = load_git_swabbed(self)
         del os.environ["CONFIG_FILE"]
         cc.CONFIG_ERRORS.clear()
         cc.load_config_file()
@@ -175,7 +175,7 @@ class SelectChannelsTest(unittest.TestCase):
         env = dict(settings)
         if notify is not None:
             env["NOTIFY"] = notify
-        return load_clap_clinic(self, env).select_channels()
+        return load_git_swabbed(self, env).select_channels()
 
     def test_auto_picks_every_fully_configured_channel_but_github_issue(self):
         chosen, errors = self.select("auto", **ALL_CHANNEL_SETTINGS)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Clap Clinic.
+"""GitSwabbed.
 
 Reads an osv-scanner JSON report for this repo, keeps only advisories published
 in the last LOOKBACK_DAYS that have not been reported before, asks an LLM to
@@ -55,8 +55,16 @@ FILE_SETTINGS = {
 CONFIG_ERRORS = []
 
 
+CONFIG_DEFAULT = ".github/git-swabbed.json"
+CONFIG_OLD = ".github/clap-clinic.json"  # before the rename from Clap Clinic
+
+
 def load_config_file():
-    path = env("CONFIG_FILE", ".github/clap-clinic.json")
+    path = env("CONFIG_FILE", CONFIG_DEFAULT)
+    # Repos set up before the rename keep their config file under the old
+    # name: read it when the new one is not there.
+    if path == CONFIG_DEFAULT and not os.path.isfile(path) and os.path.isfile(CONFIG_OLD):
+        path = CONFIG_OLD
     if path.lower() == "none" or not os.path.isfile(path):
         return
     try:
@@ -118,7 +126,7 @@ def new_dependency_lookback():
 NEW_DEPENDENCY_CHECK = env("NEW_DEPENDENCY_CHECK", "true").lower() != "false"
 NEW_DEPENDENCY_LOOKBACK_DAYS = new_dependency_lookback()
 SCAN_FILE = env("SCAN_FILE", "osv-results.json")
-SEEN_FILE = env("SEEN_FILE", ".clap-clinic/seen.json")
+SEEN_FILE = env("SEEN_FILE", ".git-swabbed/seen.json")
 # The packages and versions the last run saw, kept next to the seen list so
 # the same cache carries it between runs.
 PACKAGES_FILE = env(
@@ -488,7 +496,7 @@ def plain_summary(findings):
 # --------------------------------------------------------- exploit signals --
 
 def get_json(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "clap-clinic"})
+    req = urllib.request.Request(url, headers={"User-Agent": "git-swabbed"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         return json.loads(resp.read().decode())
 
@@ -987,6 +995,8 @@ def notify_jira(title, body, ctx):
         "summary": title,
         "description": fit(body, JIRA_LIMIT),
         "issuetype": {"name": env("JIRA_ISSUE_TYPE", "Task")},
+        # Kept from before the rename until v2: Jira filters and automations
+        # may match on it.
         "labels": csv("JIRA_LABELS", "security,clap-clinic"),
     }
     if env("JIRA_ASSIGNEE_ACCOUNT_ID"):
@@ -1043,9 +1053,9 @@ def notification_title(findings, baseline=None):
     count = len(findings)
     noun = f"advisor{'y' if count == 1 else 'ies'}"
     if baseline:
-        title = f"Clap Clinic: {baseline} scan, {count} existing {noun} affecting {REPO}"
+        title = f"GitSwabbed: {baseline} scan, {count} existing {noun} affecting {REPO}"
     else:
-        title = f"Clap Clinic: {count} new {noun} affecting {REPO}"
+        title = f"GitSwabbed: {count} new {noun} affecting {REPO}"
     malware = sum(1 for f in findings if f.get("malicious"))
     if malware:
         title += f" ({malware} malicious package{'' if malware == 1 else 's'})"
@@ -1065,6 +1075,7 @@ def notify_webhook(title, body, ctx):
     post_json(
         env("WEBHOOK_URL"),
         {
+            # Kept from before the rename until v2: receivers may match on it.
             "event": "clap_clinic.findings",
             "repository": REPO,
             "title": title,
@@ -1346,6 +1357,12 @@ def ai_fix_enabled():
     return True
 
 
+def is_state_file(path):
+    """The action's own state (the seen list and package snapshot), under its
+    current or its pre-rename folder: never part of a fix pull request."""
+    return path.startswith((".git-swabbed/", ".clap-clinic/"))
+
+
 def untracked():
     return set(git("ls-files", "--others", "--exclude-standard").stdout.splitlines())
 
@@ -1430,8 +1447,8 @@ def fix_pr_title(resolved, verified=True):
     a = f"{advisories} advisor{'y' if advisories == 1 else 'ies'}"
     p = f"{packages} package{'' if packages == 1 else 's'}"
     if verified:
-        return f"Clap Clinic: fix {a} in {p}"
-    return f"Clap Clinic: update {p} for {a}"
+        return f"GitSwabbed: fix {a} in {p}"
+    return f"GitSwabbed: update {p} for {a}"
 
 
 def create_fix_pr(findings, triage):
@@ -1452,7 +1469,7 @@ def create_fix_pr(findings, triage):
     def changes():
         modified = git("diff", "--name-only").stdout.splitlines()
         new = sorted(
-            p for p in untracked() - untracked_before if not p.startswith(".clap-clinic/")
+            p for p in untracked() - untracked_before if not is_state_file(p)
         )
         return modified, new
 
@@ -1530,14 +1547,14 @@ def create_fix_pr(findings, triage):
     ai_files = [p for p in modified + new if p not in by_lock]
     if ai_summary and ai_files:
         intro = (
-            "Automated update from Clap Clinic. Lockfiles were regenerated "
+            "Automated update from GitSwabbed. Lockfiles were regenerated "
             "by the package manager. The other files in this pull request were "
             "changed by AI (Claude Code) and have not been run or tested by "
             "this action. Review them carefully and let CI run before merging."
         )
     else:
         intro = (
-            "Automated lockfile update from Clap Clinic. The new versions "
+            "Automated lockfile update from GitSwabbed. The new versions "
             "were chosen by the package manager within this repo's existing "
             "version constraints; no code was written by AI. Please review and "
             "let CI run before merging."
@@ -1568,7 +1585,7 @@ def create_fix_pr(findings, triage):
             raise RuntimeError(f"{what} failed: {(result.stderr or result.stdout).strip()[-400:]}")
         return result
 
-    branch = f"clap-clinic/fix-{NOW:%Y%m%d}-{env('GITHUB_RUN_ID') or NOW.strftime('%H%M%S')}"
+    branch = f"git-swabbed/fix-{NOW:%Y%m%d}-{env('GITHUB_RUN_ID') or NOW.strftime('%H%M%S')}"
     base = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     must(git("checkout", "-b", branch), "git checkout")
     must(git("add", "--", *modified, *new), "git add")
@@ -1696,7 +1713,7 @@ def main():
     findings = (load_findings(seen, new=new, baseline=baseline)
                 + scan_images(seen, packages, old_packages, baseline))
     # Saved before notifying. That is safe only because actions/cache keeps
-    # .clap-clinic just when the job succeeds: if every channel fails the run
+    # .git-swabbed just when the job succeeds: if every channel fails the run
     # exits 1, nothing is cached, and the next run still sees these packages
     # as new. Keep it that way if the cache step changes. (continue-on-error
     # on the action's step would break this: the job would still succeed.)

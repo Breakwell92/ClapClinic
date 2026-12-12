@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Runs installer/gh-clap-clinic in a throwaway repo with stub git and gh, the
+# Runs installer/gh-git-swabbed in a throwaway repo with stub git and gh, the
 # answers read from stdin. Used by tests/test_installer.py and by the bash 3.2
 # CI job; works on bash 3.2.
 #
 #   tests/run_installer.sh <installer> <empty output dir> < answers
 #
-# Writes <output dir>/repo/.github/workflows/clap-clinic.yml and
-# <output dir>/repo/.github/clap-clinic.json.
+# Writes <output dir>/repo/.github/workflows/git-swabbed.yml and
+# <output dir>/repo/.github/git-swabbed.json.
 set -euo pipefail
 installer=$1
 out=$2

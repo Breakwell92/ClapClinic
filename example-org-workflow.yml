@@ -1,15 +1,15 @@
 # One workflow that watches every repo in the organisation, or in a personal
 # account: gh repo list works for both (ORG below is the repo owner; set it to
 # a username or another organisation to watch that one). Put it in a single
-# repo (for example your-org/security) as .github/workflows/clap-clinic.yml.
+# repo (for example your-org/security) as .github/workflows/git-swabbed.yml.
 # The other repos need no changes. Offering it as a workflow template needs an
 # organisation: personal accounts have no workflow templates.
 #
-# It needs one secret, CLAP_CLINIC_ORG_TOKEN: a fine-grained personal access
+# It needs one secret, GIT_SWABBED_ORG_TOKEN: a fine-grained personal access
 # token or GitHub App token that can read the repos you want watched. If you
 # turn on create-pr or the github-issue channel, it also needs write access to
 # contents, pull requests and issues on those repos.
-name: Clap Clinic (all repos)
+name: GitSwabbed (all repos)
 
 on:
   schedule:
@@ -32,7 +32,7 @@ jobs:
         # empty list that would quietly skip every repo.
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.CLAP_CLINIC_ORG_TOKEN }}
+          GH_TOKEN: ${{ secrets.GIT_SWABBED_ORG_TOKEN }}
           ORG: ${{ github.repository_owner }}
         run: |
           # Skips archived repos and forks. ORG can be an organisation or a
@@ -59,22 +59,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ matrix.repo }}
-          token: ${{ secrets.CLAP_CLINIC_ORG_TOKEN }}
+          token: ${{ secrets.GIT_SWABBED_ORG_TOKEN }}
           # Keep the token out of .git/config, where AI fixes could read it.
-          # Clap Clinic pushes fix PRs with its own github-token input.
+          # GitSwabbed pushes fix PRs with its own github-token input.
           persist-credentials: false
 
-      - uses: Breakwell92/ClapClinic@v1
+      - uses: Breakwell92/GitSwabbed@v1
         with:
           repository: ${{ matrix.repo }}
-          github-token: ${{ secrets.CLAP_CLINIC_ORG_TOKEN }}
+          github-token: ${{ secrets.GIT_SWABBED_ORG_TOKEN }}
 
           # Everything else is set once here and applies to every repo.
           # See example-workflow.yml for the full list of options.
-          ai-provider: ${{ vars.CLAP_CLINIC_AI_PROVIDER }}
-          ai-model: ${{ vars.CLAP_CLINIC_AI_MODEL }}
-          ai-api-key: ${{ secrets.CLAP_CLINIC_AI_API_KEY }}
+          ai-provider: ${{ vars.GIT_SWABBED_AI_PROVIDER }}
+          ai-model: ${{ vars.GIT_SWABBED_AI_MODEL }}
+          ai-api-key: ${{ secrets.GIT_SWABBED_AI_API_KEY }}
 
           notify: slack,webhook
           slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
-          webhook-url: ${{ secrets.CLAP_CLINIC_WEBHOOK_URL }}
+          webhook-url: ${{ secrets.GIT_SWABBED_WEBHOOK_URL }}

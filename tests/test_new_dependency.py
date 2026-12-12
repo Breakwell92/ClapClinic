@@ -16,7 +16,7 @@ from unittest import mock
 # tests.test_new_dependency), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import FIXED_NOW, ClapClinicTestCase, fixture, load_clap_clinic
+from helpers import FIXED_NOW, GitSwabbedTestCase, fixture, load_git_swabbed
 
 # old.json: requests 2.19.0 in requirements.txt, with one advisory published
 # 2022-03-01, far outside the 7-day lookback.
@@ -56,7 +56,7 @@ def ids(findings):
     return sorted(f["id"] for f in findings)
 
 
-class LoadFindingsNewDependencyTest(ClapClinicTestCase):
+class LoadFindingsNewDependencyTest(GitSwabbedTestCase):
     env = {"LOOKBACK_DAYS": "7"}
 
     def load(self, new, seen=None):
@@ -93,12 +93,12 @@ class LoadFindingsNewDependencyTest(ClapClinicTestCase):
 
 class NewDependencyLookbackTest(unittest.TestCase):
     def setUp(self):
-        self.files = tempfile.mkdtemp(prefix="clap-clinic-newdep-")
+        self.files = tempfile.mkdtemp(prefix="git-swabbed-newdep-")
         self.addCleanup(shutil.rmtree, self.files, ignore_errors=True)
         self.report = report_with_ages(os.path.join(self.files, "r.json"), 3, 200, 730)
 
     def found(self, env, new=True):
-        cc = load_clap_clinic(self, {"LOOKBACK_DAYS": "7", **env})
+        cc = load_git_swabbed(self, {"LOOKBACK_DAYS": "7", **env})
         new = {(os.path.relpath("/github/workspace/package-lock.json"), "left-pad", "1.0.0")} \
             if new else set()
         return cc, ids(cc.load_findings({}, self.report, new=new))
@@ -148,17 +148,17 @@ class NewDependencyLookbackTest(unittest.TestCase):
                 self.assertEqual(len(found), 3)
 
     def test_settings_can_come_from_the_config_file(self):
-        config = os.path.join(self.files, "clap-clinic.json")
+        config = os.path.join(self.files, "git-swabbed.json")
         with open(config, "w") as f:
             json.dump({"new-dependency-check": False, "new-dependency-lookback": 365}, f)
         with contextlib.redirect_stdout(io.StringIO()):
-            cc = load_clap_clinic(self, {"CONFIG_FILE": config})
+            cc = load_git_swabbed(self, {"CONFIG_FILE": config})
         self.assertEqual(cc.CONFIG_ERRORS, [])
         self.assertFalse(cc.NEW_DEPENDENCY_CHECK)
         self.assertEqual(cc.NEW_DEPENDENCY_LOOKBACK_DAYS, 365)
 
 
-class MainNewDependencyTest(ClapClinicTestCase):
+class MainNewDependencyTest(GitSwabbedTestCase):
     # No channel is configured and the network is blocked, so nothing leaves
     # the test.
     env = {"SCAN_FILE": fixture("old.json"), "LOOKBACK_DAYS": "7", "EXPLOIT_SIGNALS": "false"}
@@ -215,9 +215,9 @@ class MainNewDependencyTest(ClapClinicTestCase):
         self.assertEqual(self.cc.load_packages(), {lock(): [["PyPI", "requests", "2.19.0"]]})
 
     def test_check_off_from_the_input(self):
-        cc = load_clap_clinic(self, {**self.env, "NEW_DEPENDENCY_CHECK": "false"})
+        cc = load_git_swabbed(self, {**self.env, "NEW_DEPENDENCY_CHECK": "false"})
         self.assertFalse(cc.NEW_DEPENDENCY_CHECK)
-        cc = load_clap_clinic(self, {**self.env, "NEW_DEPENDENCY_CHECK": ""})
+        cc = load_git_swabbed(self, {**self.env, "NEW_DEPENDENCY_CHECK": ""})
         self.assertTrue(cc.NEW_DEPENDENCY_CHECK)
 
     def test_malformed_snapshot_does_not_stop_the_run(self):
@@ -245,7 +245,7 @@ class MainNewDependencyTest(ClapClinicTestCase):
         self.assertEqual(self.run_main()[:2], (0, 1))
         self.assertEqual(self.run_main()[:2], (0, 0))
 
-class ScanImagesNewDependencyTest(ClapClinicTestCase):
+class ScanImagesNewDependencyTest(GitSwabbedTestCase):
     # image.json: openssl 3.1.4-r0 with a 2026-12-09 advisory and a 2021 one.
     env = {"IMAGES": "alpine:3.19", "OSV_SCANNER": "osv-scanner", "LOOKBACK_DAYS": "7"}
 

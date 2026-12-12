@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
-# GitHub CLI extension that sets up Clap Clinic in the current repo.
+# GitHub CLI extension that sets up GitSwabbed in the current repo.
 #
-# To publish: put this file at the root of a repo named gh-clap-clinic and
+# To publish: put this file at the root of a repo named gh-git-swabbed and
 # make it executable. People then run:
 #
-#   gh extension install Breakwell92/gh-clap-clinic
-#   gh clap-clinic init
+#   gh extension install Breakwell92/gh-git-swabbed
+#   gh git-swabbed init
 #
-# It writes .github/workflows/clap-clinic.yml and a starter
-# .github/clap-clinic.json, then offers to set the secrets it needs.
+# It writes .github/workflows/git-swabbed.yml and a starter
+# .github/git-swabbed.json, then offers to set the secrets it needs.
 #
 # Runs on bash 3.2 (macOS): no bash 4 features, and every array that can be
 # empty is expanded as ${arr[@]+"${arr[@]}"}, since bash 3.2 with set -u
 # treats an empty "${arr[@]}" as unbound.
 set -euo pipefail
 
-# Where the action is published. CLAP_CLINIC_ACTION overrides it, for
-# example to point at your own copy.
-ACTION="${CLAP_CLINIC_ACTION:-Breakwell92/ClapClinic@v1}"
+# Where the action is published. GIT_SWABBED_ACTION overrides it, for
+# example to point at your own copy (CLAP_CLINIC_ACTION, its name before the
+# rename, still works).
+ACTION="${GIT_SWABBED_ACTION:-${CLAP_CLINIC_ACTION:-Breakwell92/GitSwabbed@v1}}"
 
 die() { echo "Error: $*" >&2; exit 1; }
 
@@ -45,18 +46,22 @@ json_str() { # json_str "value": a JSON string
     | sed "s/$(printf '\t')/\\\\t/g" | tr -d '\000-\010\013-\037\177')"
 }
 
-[ "${1:-}" = "init" ] || { echo "Usage: gh clap-clinic init [--force]"; exit 1; }
+[ "${1:-}" = "init" ] || { echo "Usage: gh git-swabbed init [--force]"; exit 1; }
 force=false
 [ "${2:-}" = "--force" ] && force=true
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run this inside a git repository."
-workflow="$root/.github/workflows/clap-clinic.yml"
-config="$root/.github/clap-clinic.json"
+workflow="$root/.github/workflows/git-swabbed.yml"
+config="$root/.github/git-swabbed.json"
 if ! $force && { [ -e "$workflow" ] || [ -e "$config" ]; }; then
-  die "Clap Clinic is already set up here. Use --force to overwrite."
+  die "GitSwabbed is already set up here. Use --force to overwrite."
+fi
+# Set up before the rename: a second workflow would scan and notify twice.
+if [ -e "$root/.github/workflows/clap-clinic.yml" ]; then
+  die "GitSwabbed is already set up here under its old name, Clap Clinic (.github/workflows/clap-clinic.yml). Delete that file and .github/clap-clinic.json first to set it up again."
 fi
 
-echo "Setting up Clap Clinic in $root"
+echo "Setting up GitSwabbed in $root"
 echo
 
 inputs=()       # lines for the workflow's "with:" block
@@ -90,8 +95,8 @@ for channel in ${chosen[@]+"${chosen[@]}"}; do
       secrets+=("SMTP_USERNAME" "SMTP_PASSWORD")
       ;;
     webhook)
-      inputs+=('webhook-url: ${{ secrets.CLAP_CLINIC_WEBHOOK_URL }}')
-      secrets+=("CLAP_CLINIC_WEBHOOK_URL")
+      inputs+=('webhook-url: ${{ secrets.GIT_SWABBED_WEBHOOK_URL }}')
+      secrets+=("GIT_SWABBED_WEBHOOK_URL")
       ;;
     github-issue)
       permissions+=("issues: write")
@@ -118,8 +123,8 @@ case "$ai" in
   anthropic | openai | gemini)
     settings+=("\"ai-provider\": \"$ai\"")
     settings+=("\"ai-model\": $(json_str "$(ask "Model name to use")")")
-    inputs+=('ai-api-key: ${{ secrets.CLAP_CLINIC_AI_API_KEY }}')
-    secrets+=("CLAP_CLINIC_AI_API_KEY")
+    inputs+=('ai-api-key: ${{ secrets.GIT_SWABBED_AI_API_KEY }}')
+    secrets+=("GIT_SWABBED_AI_API_KEY")
     ;;
   claude-code)
     settings+=("\"ai-provider\": \"claude-code\"")
@@ -173,7 +178,7 @@ fi
 mkdir -p "$root/.github/workflows"
 {
   cat <<EOF
-name: Clap Clinic
+name: GitSwabbed
 
 on:
   schedule:
@@ -186,7 +191,7 @@ EOF
   cat <<EOF
 
 concurrency:
-  group: clap-clinic
+  group: git-swabbed
 
 jobs:
   watch:
@@ -196,10 +201,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Keep the token out of .git/config, where AI fixes could read it.
-          # Clap Clinic pushes fix PRs with its own github-token input.
+          # GitSwabbed pushes fix PRs with its own github-token input.
           persist-credentials: false
 
-      # Other settings live in .github/clap-clinic.json
+      # Other settings live in .github/git-swabbed.json
       - uses: $ACTION
 EOF
   if [ ${#inputs[@]} -gt 0 ]; then
@@ -238,4 +243,4 @@ fi
 
 echo
 echo "Next: commit the two files, push, then run the workflow once from the"
-echo "Actions tab (or: gh workflow run clap-clinic.yml) to check it works."
+echo "Actions tab (or: gh workflow run git-swabbed.yml) to check it works."
