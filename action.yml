@@ -227,7 +227,17 @@ inputs:
     description: SMTP server host name.
     default: ""
   smtp-port:
-    description: SMTP port. 465 uses implicit TLS, anything else uses STARTTLS. Default 587.
+    description: >
+      SMTP port. Default 587. With smtp-tls "auto", 465 uses implicit TLS and
+      any other port uses STARTTLS when the server offers it.
+    default: ""
+  smtp-tls:
+    description: >
+      "auto" (the default): TLS on port 465, otherwise STARTTLS when the
+      server offers it. If it does not, mail is sent without TLS, but a
+      password is never sent: the email fails instead. "none": never use
+      TLS, on any port, including for the login (for a trusted internal
+      relay).
     default: ""
   smtp-username:
     description: SMTP user name.
@@ -374,6 +384,7 @@ runs:
         JIRA_API_TOKEN: ${{ inputs.jira-api-token }}
         SMTP_HOST: ${{ inputs.smtp-host }}
         SMTP_PORT: ${{ inputs.smtp-port }}
+        SMTP_TLS: ${{ inputs.smtp-tls }}
         SMTP_USERNAME: ${{ inputs.smtp-username }}
         SMTP_PASSWORD: ${{ inputs.smtp-password }}
         EMAIL_FROM: ${{ inputs.email-from }}

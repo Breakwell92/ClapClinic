@@ -123,7 +123,7 @@ which also stops the cache saving (see
 | Notifications | `notify`, `agent-prompt` |
 | Slack | `slack-webhook-url`, `slack-mention` |
 | Jira | `jira-base-url`, `jira-email`, `jira-api-token`, `jira-project-key`, `jira-issue-type`, `jira-assignee-account-id`, `jira-labels` |
-| Email | `smtp-host`, `smtp-port`, `smtp-username`, `smtp-password`, `email-from`, `email-to` |
+| Email | `smtp-host`, `smtp-port`, `smtp-tls`, `smtp-username`, `smtp-password`, `email-from`, `email-to` |
 | GitHub issue | `issue-assignees`, `issue-labels`, `issue-mention` |
 | Webhook | `webhook-url`, `webhook-auth-header` |
 | Google Sheets | `google-sheets-id`, `google-sheets-tab`, `google-service-account-json` |
@@ -237,6 +237,10 @@ changed.
   sent to the AI provider.
 - With a Claude subscription token, Claude Code also loads hooks and MCP
   servers configured in the scanned repo.
+- Email uses TLS on port 465 and STARTTLS on other ports when the server
+  offers it, so a plain internal relay (for example port 25) works. If the
+  server does not offer STARTTLS, the SMTP password is never sent: the email
+  fails unless `smtp-tls` is `none`, which turns TLS off on every port.
 - Brand-new advisories often have no EPSS score for a day or so.
 - osv-scanner is pinned to v2.7.1 (`osv-scanner-version`), and the download is
   checked against the release's published SHA-256 checksums. Claude Code is

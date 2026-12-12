@@ -1,0 +1,167 @@
+"""Offline tests for notify_email(): TLS on port 465, STARTTLS only when the
+server offers it, and never a password sent in the clear unless asked."""
+import contextlib
+import io
+import json
+import os
+import sys
+import unittest
+from unittest import mock
+
+# Lets this file run by its dotted name too (python3 -m unittest
+# tests.test_email), not only through discover -s tests.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from helpers import ClapClinicTestCase, load_clap_clinic
+
+
+class FakeSMTP:
+    """Records the calls notify_email() makes. offers_starttls says whether
+    EHLO lists STARTTLS."""
+
+    offers_starttls = True
+    instances = []
+
+    def __init__(self, host, port, timeout=None):
+        self.host, self.port, self.timeout = host, port, timeout
+        self.calls = []
+        FakeSMTP.instances.append(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.calls.append("quit")
+        return False
+
+    def ehlo(self):
+        self.calls.append("ehlo")
+
+    def has_extn(self, name):
+        if "ehlo" not in self.calls:
+            raise AssertionError("has_extn before ehlo")
+        return name.lower() == "starttls" and self.offers_starttls
+
+    def starttls(self):
+        self.calls.append("starttls")
+
+    def login(self, user, password):
+        self.calls.append(("login", user, password))
+
+    def send_message(self, msg):
+        self.calls.append(("send", msg["To"], msg["Subject"]))
+
+
+class FakeSMTPSSL(FakeSMTP):
+    pass
+
+
+class EmailTestCase(ClapClinicTestCase):
+    env = {"SMTP_HOST": "mail.example.invalid", "EMAIL_TO": "team@example.invalid",
+           "EMAIL_FROM": "clap@example.invalid"}
+
+    def setUp(self):
+        super().setUp()
+        FakeSMTP.instances = []
+        FakeSMTP.offers_starttls = True
+
+    def send(self, offers_starttls=True, **settings):
+        # Loaded again, as a run with these settings would be.
+        self.cc = load_clap_clinic(self, {**self.env, **settings})
+        FakeSMTP.offers_starttls = offers_starttls
+        with mock.patch.object(self.cc.smtplib, "SMTP", FakeSMTP), \
+                mock.patch.object(self.cc.smtplib, "SMTP_SSL", FakeSMTPSSL):
+            self.cc.notify_email("Clap Clinic: 1 new advisory", "body", {})
+        [server] = FakeSMTP.instances
+        return server
+
+    def sent(self, server):
+        return [c for c in server.calls if isinstance(c, tuple) and c[0] == "send"]
+
+
+class StartTlsTest(EmailTestCase):
+    def test_starttls_is_used_when_offered(self):
+        server = self.send(SMTP_USERNAME="user", SMTP_PASSWORD="secret")
+        self.assertIs(type(server), FakeSMTP)
+        self.assertEqual((server.host, server.port), ("mail.example.invalid", 587))
+        self.assertEqual(server.calls[:2], ["ehlo", "starttls"])
+        # The login comes after STARTTLS, so the password is encrypted.
+        self.assertEqual(server.calls[2], ("login", "user", "secret"))
+        self.assertEqual(len(self.sent(server)), 1)
+
+    def test_starttls_is_skipped_when_not_offered(self):
+        server = self.send(offers_starttls=False, SMTP_PORT="25")
+        self.assertEqual(server.port, 25)
+        self.assertNotIn("starttls", server.calls)
+        self.assertEqual(self.sent(server),
+                         [("send", "team@example.invalid", "Clap Clinic: 1 new advisory")])
+
+    def test_password_is_not_sent_in_the_clear(self):
+        # A server (or someone in the way) that hides STARTTLS must not get
+        # the password.
+        with self.assertRaisesRegex(RuntimeError, "does not offer STARTTLS"):
+            self.send(offers_starttls=False, SMTP_USERNAME="user", SMTP_PASSWORD="secret")
+        [server] = FakeSMTP.instances
+        self.assertFalse(any(isinstance(c, tuple) and c[0] == "login" for c in server.calls))
+        self.assertEqual(self.sent(server), [])
+        self.assertIn("quit", server.calls)
+
+    def test_none_skips_tls_even_when_offered(self):
+        server = self.send(SMTP_TLS="none", SMTP_USERNAME="user", SMTP_PASSWORD="secret")
+        self.assertIs(type(server), FakeSMTP)
+        self.assertNotIn("starttls", server.calls)
+        self.assertIn(("login", "user", "secret"), server.calls)
+        self.assertEqual(len(self.sent(server)), 1)
+
+    def test_none_uses_plain_smtp_on_port_465_too(self):
+        server = self.send(SMTP_TLS="none", SMTP_PORT="465")
+        self.assertIs(type(server), FakeSMTP)
+        self.assertEqual(server.port, 465)
+
+
+class ImplicitTlsTest(EmailTestCase):
+    def test_port_465_uses_smtp_ssl(self):
+        server = self.send(SMTP_PORT="465", SMTP_USERNAME="user", SMTP_PASSWORD="secret")
+        self.assertIs(type(server), FakeSMTPSSL)
+        self.assertEqual(server.port, 465)
+        self.assertNotIn("starttls", server.calls)
+        self.assertIn(("login", "user", "secret"), server.calls)
+        self.assertEqual(len(self.sent(server)), 1)
+
+
+class SmtpTlsSettingTest(ClapClinicTestCase):
+    def test_bad_value_is_reported_by_main_and_fails_the_run(self):
+        out = io.StringIO()
+        cc = load_clap_clinic(self, {"SMTP_TLS": "yes", "SCAN_FILE": "missing.json",
+                                     "GITHUB_OUTPUT": os.path.join(self.tmpdir, "out")})
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cc.main(), 1)
+        self.assertIn("::error::smtp-tls must be 'auto' or 'none', not 'yes'", out.getvalue())
+
+    def setting(self, value):
+        cc = load_clap_clinic(self, {"SMTP_TLS": value})
+        return cc.SMTP_TLS, cc.CONFIG_ERRORS
+
+    def test_values(self):
+        self.assertEqual(self.setting("")[0], "auto")
+        self.assertEqual(self.setting(" NONE ")[0], "none")
+        self.assertEqual(self.setting("Auto"), ("auto", []))
+
+    def test_bad_value_is_a_config_error_and_falls_back_to_auto(self):
+        value, errors = self.setting("starttls")
+        self.assertEqual(value, "auto")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("smtp-tls must be 'auto' or 'none'", errors[0])
+
+    def test_setting_can_come_from_the_config_file(self):
+        config = os.path.join(self.tmpdir, "clap-clinic.json")
+        with open(config, "w") as f:
+            json.dump({"smtp-tls": "none"}, f)
+        with contextlib.redirect_stdout(io.StringIO()):
+            cc = load_clap_clinic(self, {"CONFIG_FILE": config})
+        self.assertEqual(cc.SMTP_TLS, "none")
+        self.assertEqual(cc.CONFIG_ERRORS, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
