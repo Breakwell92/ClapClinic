@@ -205,6 +205,18 @@ class WorkflowTriggerTest(SlackTestCase):
                     f"see the run summary ({RUN_URL})."))
                 self.assertIn("guzzlehttp/guzzle", payload[key])
 
+    def test_the_mention_and_title_count_when_deciding_whether_the_prompt_fits(self):
+        # A prompt that fits next to the overview alone, but not once the
+        # mention and title are added, must still be replaced, not cut.
+        base = self.cc.slack_overview(sandbox_findings(), None, PR_URL, "")
+        room = self.cc.SLACK_WORKFLOW_LIMIT - len(base) - len("\n\n") - 10
+        prompt = "PROMPT FOR A CODING AGENT:" + "p" * (room - len("PROMPT FOR A CODING AGENT:"))
+        self.assertLessEqual(len(self.cc.slack_overview(sandbox_findings(), None, PR_URL, prompt)),
+                             self.cc.SLACK_WORKFLOW_LIMIT)
+        text = self.send(prompt=prompt)[1]["text"]
+        self.assertNotIn("PROMPT FOR A CODING AGENT", text)
+        self.assertIn("too long for this message", text)
+
     def test_a_short_agent_prompt_is_kept(self):
         _, payload = self.send(prompt="PROMPT FOR A CODING AGENT: fix it")
         self.assertTrue(payload["text"].endswith("PROMPT FOR A CODING AGENT: fix it"))

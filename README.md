@@ -243,7 +243,9 @@ changed.
 - **Slack**: `slack-mention` to ping a person or bot. Slack gets a short
   overview rather than the full list: counts by severity, the fix pull
   request, then the AI triage or one line per affected package (most urgent
-  first, up to 10), and a link to the run for the details.
+  first, up to 10), and a link to the run for the details. With
+  `agent-prompt`, the prompt is added whole if it fits; if not, Slack gets a
+  pointer to the run summary, which always has it.
   `slack-webhook-url` can also be a Workflow Builder webhook trigger
   (`hooks.slack.com/triggers/...`). Its message step takes far less text than
   an incoming webhook, so the message is cut to 2500 characters with a link
