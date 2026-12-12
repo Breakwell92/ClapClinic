@@ -123,8 +123,12 @@ class AiTriageTest(ClapClinicTestCase):
     def test_prompt_keeps_one_word_limit_and_groups_by_package(self):
         _, payload, _ = self.triage("anthropic", anthropic_reply("end_turn"))
         prompt = payload["messages"][0]["content"]
-        self.assertIn("under 300 words in total", prompt)
+        self.assertIn("never go over 300", prompt)
+        self.assertIn("about 200 words", prompt)
+        self.assertIn("at most 5 packages", prompt)
         self.assertIn("grouped by package", prompt)
+        # Saying "no usage data" for every package used up the word limit.
+        self.assertIn("say nothing about usage", prompt)
         # The old instruction asked for detail on every finding, which cannot
         # fit 30 findings into 300 words.
         self.assertNotIn("for each finding", prompt.lower())
