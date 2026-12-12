@@ -92,6 +92,44 @@ class OverviewTest(IssueTestCase):
         self.assertEqual(listed, ["pkg5", "pkg7", "pkg6", "pkg0", "pkg1"])
         self.assertTrue(sent.split("\n\n")[0].startswith("8 advisories: 1 malicious · 1 critical · 6 moderate. 1 actively exploited."))
 
+    def lines(self, sent):
+        part = next(p for p in sent.split("\n\n") if p.startswith(("Most urgent", "Advisories:")))
+        return part.splitlines()[1:]
+
+    def listed(self, sent):
+        return [l.split()[1] for l in self.lines(sent)]
+
+    def test_on_a_first_run_new_advisories_come_before_old_debt(self):
+        fs = findings(7, "CRITICAL")
+        for f in fs[:6]:
+            f.update(baseline=True, published="2001-01-01")
+        fs[6].update(baseline=True, published="2999-01-01", severity="HIGH")
+        self.assertEqual(self.listed(self.jira(self.ctx(fs)))[0], "pkg6")
+
+    def test_what_the_fix_pr_resolves_comes_last_and_is_marked(self):
+        fs = findings(6, "CRITICAL")
+        for f in fs[:5]:
+            f["status"] = "fix pull request opened"
+        fs[5].update(severity="LOW", status="needs manual fix")
+        sent = self.jira(self.ctx(fs, pr_url="https://x/pull/1"))
+        self.assertEqual(self.listed(sent), ["pkg5", "pkg0", "pkg1", "pkg2", "pkg3"])
+        lines = self.lines(sent)
+        self.assertFalse(lines[0].endswith("Fixed by the pull request."))
+        self.assertTrue(all(l.endswith(" Fixed by the pull request.") for l in lines[1:]))
+
+    def test_unknown_severity_comes_after_known(self):
+        fs = findings(6, "LOW")
+        fs[0]["severity"] = ""
+        self.assertNotIn("pkg0", self.listed(self.jira(self.ctx(fs))))
+
+    def test_exactly_five_are_all_listed_and_six_are_not(self):
+        sent = self.jira(self.ctx(findings(5)))
+        self.assertIn("\n\nAdvisories:\n", sent)
+        self.assertTrue(sent.endswith(f"\n\nFull list and details: {RUN_URL}"))
+        sent = self.jira(self.ctx(findings(6)))
+        self.assertIn("\n\nMost urgent 5 of 6:\n", sent)
+        self.assertIn(f"\n\n…and 1 more. Full list and details: {RUN_URL}", sent)
+
     def test_five_or_fewer_are_all_listed_with_no_more_line(self):
         sent = self.jira(self.ctx(findings(1)))
         self.assertEqual(sent.split("\n\n"), [
@@ -129,6 +167,16 @@ class PromptTest(IssueTestCase):
             for name, sent in self.both(ctx).items():
                 with self.subTest(extra=extra, channel=name):
                     self.assertEqual(HEADER in sent, prompt in sent)
+
+    def test_outside_actions_the_list_is_cut_and_the_pointer_kept(self):
+        self.cc.RUN_URL = ""
+        fs = findings(400)
+        sent = self.jira(self.ctx(fs, prompt=True))
+        self.assertLessEqual(len(sent), 32000)
+        self.assertGreater(len(sent), 32000 - 400)
+        self.assertNotIn(HEADER, sent)
+        self.assertTrue(sent.endswith("... truncated.\n\nThe prompt for a coding agent is too "
+                                      "long for this message: see the run summary."))
 
     def test_the_pointer_has_no_link_outside_actions(self):
         self.cc.RUN_URL = ""

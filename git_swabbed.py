@@ -909,7 +909,19 @@ def severity_tally(findings):
     return tally
 
 
-def issue_overview(findings, triage, pr_url, prompt_text, prompt_fits=True):
+FIXED_BY_PR = "fix pull request opened"
+
+
+def issue_ranking(f):
+    """Sort key for the advisories an issue lists: what still needs work
+    before what the fix PR resolves, then malware, actively exploited, new
+    before old debt on a first or baseline run, then severity."""
+    return (f.get("status") == FIXED_BY_PR, not f.get("malicious"),
+            not f.get("known_exploited", False), not reported_without_baseline(f),
+            SEVERITY_BANDS.index(severity_band(f)))
+
+
+def issue_overview(findings, triage, pr_url, prompt_text, prompt_fits=True, list_room=None):
     """The body of a Jira or GitHub issue: counts by severity, the fix PR, the
     AI triage, the ISSUE_FINDINGS_LIMIT most urgent advisories, then a link to
     the run for the rest, and the agent prompt whole (or a pointer to the run
@@ -921,18 +933,21 @@ def issue_overview(findings, triage, pr_url, prompt_text, prompt_fits=True):
         parts.append(f"Fix pull request: {pr_url}")
     if triage:
         parts.append(triage.strip())
-    # The findings come most urgent first (malware, actively exploited, new,
-    # then by exploit probability); severity breaks ties among the rest, so a
-    # critical advisory with no exploit score is not left out.
-    ranked = sorted(findings, key=lambda f: (
-        not f.get("malicious"), not f.get("known_exploited", False),
-        SEVERITY_BANDS.index(severity_band(f)),
-    ))
-    shown = ranked[:ISSUE_FINDINGS_LIMIT] if RUN_URL else findings
+    # A stable sort, so main()'s order (by exploit probability) breaks ties.
+    shown = sorted(findings, key=issue_ranking)
+    if RUN_URL:
+        shown = shown[:ISSUE_FINDINGS_LIMIT]
     more = len(findings) - len(shown)
     heading = (f"Most urgent {len(shown)} of {len(findings)}:" if more
                else "Advisories:")
-    parts.append(f"{heading}\n{plain_summary(shown)}")
+    lines = [plain_summary([f]) + (" Fixed by the pull request." if f.get("status") == FIXED_BY_PR
+                                   else "") for f in shown]
+    listing = f"{heading}\n" + "\n".join(lines)
+    if list_room is not None:
+        # Only the list is cut, so the run link and the prompt (or its
+        # pointer) after it survive.
+        listing = fit(listing, max(list_room, 0))
+    parts.append(listing)
     if RUN_URL:
         parts.append(f"{f'…and {more} more. ' if more else ''}Full list and details: {RUN_URL}")
     if prompt_text:
@@ -949,6 +964,12 @@ def issue_body(ctx, limit):
     body = issue_overview(*args)
     if len(body) > limit:
         body = issue_overview(*args, prompt_fits=False)
+    if len(body) > limit:
+        # Still too long: outside Actions, where every advisory is listed, or
+        # with a very long triage. Cut the list by the excess.
+        listing = len(issue_overview(*args, prompt_fits=False, list_room=10**9))
+        rest = len(body) - listing
+        body = issue_overview(*args, prompt_fits=False, list_room=limit - rest)
     return fit(body, limit)
 
 
@@ -1236,7 +1257,7 @@ def notify_google_sheets(title, body, ctx):
     rows = []
     for f in ctx["findings"]:
         kind = {True: "direct", False: "transitive"}.get(f.get("direct_dependency"), "")
-        opened = f.get("status") == "fix pull request opened"
+        opened = f.get("status") == FIXED_BY_PR
         rows.append([
             NOW.strftime("%Y-%m-%d %H:%M UTC"), REPO, f["package"], f["installed_version"],
             f["id"], f["severity"], kind, ", ".join(f["fixed_versions"]),
@@ -1658,7 +1679,7 @@ def create_fix_pr(findings, triage):
         cmd += ["--base", base]
     created = must(subprocess.run(cmd, capture_output=True, text=True), "gh pr create")
     for f in resolved:
-        f["status"] = "fix pull request opened"
+        f["status"] = FIXED_BY_PR
     return created.stdout.strip().splitlines()[-1]
 
 
@@ -1694,7 +1715,7 @@ def agent_prompt(findings):
     checkout of the repo. Built from a fixed template, with no AI involved.
     Advisory free text is left out on purpose so it cannot smuggle in
     instructions; the agent is pointed at the advisory links instead."""
-    todo = [f for f in findings if f.get("status") != "fix pull request opened"][:30]
+    todo = [f for f in findings if f.get("status") != FIXED_BY_PR][:30]
     if not todo:
         return ""
     lines = []
@@ -1817,7 +1838,7 @@ def main():
         print(f"::warning::AI triage failed, sending the plain list instead: {e}")
     if triage and len(findings) > AI_FINDINGS_LIMIT:
         triage = (f"{triage.rstrip()}\n\n(AI triage covers the {AI_FINDINGS_LIMIT} most urgent "
-                  f"of {len(findings)} advisories listed.)")
+                  f"of {len(findings)} advisories found.)")
 
     pr_url = None
     if env("CREATE_PR").lower() == "true":

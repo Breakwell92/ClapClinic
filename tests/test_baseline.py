@@ -323,7 +323,7 @@ class AiTriageLimitTest(BaselineTestCase):
             payload = self.run_main()[3]
         limit = self.cc.AI_FINDINGS_LIMIT
         self.assertIn(f"Triage.\n\n(AI triage covers the {limit} most urgent of {limit + 2} "
-                      "advisories listed.)", payload["text"])
+                      "advisories found.)", payload["text"])
 
     def test_no_note_at_exactly_the_limit(self):
         many = os.path.join(self.state, "exact.json")
