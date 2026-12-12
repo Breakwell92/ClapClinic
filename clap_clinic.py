@@ -47,7 +47,7 @@ INPUT_ONLY = {
 FILE_SETTINGS = {
     "lookback-days", "images", "fail-on-findings", "exploit-signals", "ai-provider", "ai-model",
     "ai-code-context", "create-pr", "ai-fix", "ai-fix-allowed-tools", "agent-prompt", "notify",
-    "slack-mention", "jira-project-key", "jira-issue-type", "jira-assignee-account-id",
+    "slack-mention", "slack-max-length", "jira-project-key", "jira-issue-type", "jira-assignee-account-id",
     "jira-labels", "jira-email", "smtp-port", "smtp-username", "email-from", "email-to",
     "issue-assignees", "issue-labels", "issue-mention", "google-sheets-id",
     "google-sheets-tab", "new-dependency-check", "new-dependency-lookback", "baseline",
@@ -806,6 +806,13 @@ def csv(name, default=""):
 # Message size limits, in characters, kept a little under each service's own
 # so a large batch is cut short instead of rejected.
 SLACK_LIMIT = 39000
+# A Slack Workflow Builder trigger passes text into a workflow's message step,
+# which rejects far less than an incoming webhook does (about 3,000 characters
+# per text block), and fails inside Slack where this action cannot see it.
+# The default leaves room for the user's own wording around the variables.
+SLACK_WORKFLOW_LIMIT = 2500
+# Packages listed by name in the Slack overview; the rest are counted.
+SLACK_PACKAGES_LIMIT = 10
 JIRA_LIMIT = 32000
 GITHUB_ISSUE_LIMIT = 65000
 
@@ -824,10 +831,153 @@ def fit(body, limit):
     return (body[:cut].rstrip() + note)[:limit]
 
 
+def slack_max_length():
+    """Returns the slack-max-length setting as a number, or None when unset."""
+    value = env("SLACK_MAX_LENGTH")
+    if not value:
+        return None
+    try:
+        length = int(value)
+        if not 200 <= length <= SLACK_LIMIT:
+            raise ValueError
+        return length
+    except ValueError:
+        CONFIG_ERRORS.append(
+            f"slack-max-length must be a number from 200 to {SLACK_LIMIT}, not '{value}'; "
+            "using the default"
+        )
+        return None
+
+
+SLACK_MAX_LENGTH = slack_max_length()
+
+
+def is_slack_workflow(url):
+    """True for a Slack Workflow Builder webhook trigger, as opposed to a
+    classic incoming webhook (hooks.slack.com/services/...)."""
+    parsed = urllib.parse.urlparse(url)
+    return parsed.hostname in ("hooks.slack.com", "hooks.slack-gov.com") and (
+        parsed.path.startswith("/triggers/") or parsed.path.startswith("/workflows/")
+    )
+
+
+SEVERITY_BANDS = ("malicious", "critical", "high", "moderate", "low", "unknown")
+
+
+def severity_band(f):
+    """Maps a finding's severity (a GitHub rating such as HIGH, or "CVSS 9.8"
+    for advisories that only carry a score) to one of SEVERITY_BANDS."""
+    if f.get("malicious"):
+        return "malicious"
+    value = str(f.get("severity") or "").strip().lower()
+    if value.startswith("cvss"):
+        try:
+            score = float(value[4:].strip())
+        except ValueError:
+            return "unknown"
+        return ("critical" if score >= 9 else "high" if score >= 7
+                else "moderate" if score >= 4 else "low" if score > 0 else "unknown")
+    # Other spellings, including Debian's and Ubuntu's for image findings.
+    value = {"medium": "moderate", "important": "high", "negligible": "low",
+             "unimportant": "low"}.get(value, value)
+    return value if value in SEVERITY_BANDS else "unknown"
+
+
+def slack_overview(findings, triage, pr_url, prompt_text, prompt_fits=True):
+    """A short Slack message: counts by severity, then the AI triage if there
+    is one, or else one line per affected package, most urgent first. The
+    full list goes to the run summary and the other channels instead. The fix
+    PR link comes before the long part, so a cut from the end keeps it."""
+    counts = {}
+    for f in findings:
+        band = severity_band(f)
+        counts[band] = counts.get(band, 0) + 1
+    tally = " · ".join(
+        f"{counts[band]} {band}{' severity' if band == 'unknown' else ''}"
+        for band in SEVERITY_BANDS if counts.get(band)
+    )
+    exploited = sum(1 for f in findings if f.get("known_exploited"))
+    if exploited:
+        tally += f". {exploited} actively exploited."
+    parts = [tally] if tally else []
+    if pr_url:
+        parts.append(f"Fix pull request: {pr_url}")
+    if triage:
+        parts.append(triage.strip())
+    else:
+        packages = {}
+        for f in findings:
+            packages.setdefault((f["lockfile"], f["package"], f["installed_version"]), []).append(f)
+
+        def worst(group):
+            return min(SEVERITY_BANDS.index(severity_band(f)) for f in group)
+
+        # Malware, then actively exploited, then worst severity, then the
+        # highest exploit probability. The findings' own order (by EPSS) puts
+        # anything without a score last, whatever its severity.
+        ranked = sorted(packages.items(), key=lambda item: (
+            worst(item[1]) != 0,
+            not any(f.get("known_exploited") for f in item[1]),
+            worst(item[1]),
+            -max(f.get("epss", 0) for f in item[1]),
+        ))
+        lines = []
+        for (lockfile, package, version), group in ranked[:SLACK_PACKAGES_LIMIT]:
+            band = SEVERITY_BANDS[worst(group)]
+            direct = ", direct" if any(f.get("direct_dependency") for f in group) else ""
+            notes = [f"{len(group)} advisor{'y' if len(group) == 1 else 'ies'}"]
+            kev = sum(1 for f in group if f.get("known_exploited"))
+            if kev:
+                notes.append(f"{kev} actively exploited")
+            if band == "malicious":
+                notes.append("REPORTED AS MALWARE: remove it")
+            elif band != "unknown":
+                notes.append(f"worst {band}")
+            if any(f.get("new_dependency") for f in group):
+                notes.append("newly added")
+            lines.append(f"• {package} {version} ({lockfile}{direct}): {', '.join(notes)}")
+        more = len(packages) - SLACK_PACKAGES_LIMIT
+        if more > 0:
+            lines.append(f"…and {more} more package{'' if more == 1 else 's'}")
+        parts.append("Most urgent:\n" + "\n".join(lines))
+    if RUN_URL:
+        parts.append(f"Full list and details: {RUN_URL}")
+    if prompt_text:
+        # A cut prompt would hand an agent part of the list as if it were all
+        # of it, so it goes in whole or not at all.
+        parts.append(prompt_text if prompt_fits else
+                     "The prompt for a coding agent is too long for this message: "
+                     f"see the run summary{f' ({RUN_URL})' if RUN_URL else ''}.")
+    return "\n\n".join(parts)
+
+
 def notify_slack(title, body, ctx):
+    # Slack gets its own short overview, built from ctx; body (the full list)
+    # goes to the other channels and the run summary.
+    url = env("SLACK_WEBHOOK_URL")
+    workflow = is_slack_workflow(url)
+    limit = SLACK_MAX_LENGTH or (SLACK_WORKFLOW_LIMIT if workflow else SLACK_LIMIT)
     mention = env("SLACK_MENTION")
     prefix = f"{mention} " if mention else ""
-    post_json(env("SLACK_WEBHOOK_URL"), {"text": fit(f"{prefix}*{title}*\n\n{body}", SLACK_LIMIT)})
+    args = (ctx.get("findings") or [], ctx.get("triage"), ctx.get("pr_url"), ctx.get("agent_prompt"))
+    summary = slack_overview(*args)
+    if len(f"{prefix}*{title}*\n\n{summary}") > limit:
+        summary = slack_overview(*args, prompt_fits=False)
+    payload = {"text": fit(f"{prefix}*{title}*\n\n{summary}", limit)}
+    if workflow:
+        # Workflow Builder can only use top-level keys as variables, and they
+        # are all text. Empty strings rather than null, so every declared
+        # variable is always present. summary is text without the mention
+        # and title, for a message that places {title} itself.
+        payload.update({
+            "summary": fit(summary, limit),
+            "title": title,
+            "repository": REPO,
+            "count": str(len(ctx.get("findings") or [])),
+            "run_url": RUN_URL or "",
+            "pull_request_url": ctx.get("pr_url") or "",
+        })
+    post_json(url, payload)
 
 
 def notify_jira(title, body, ctx):

@@ -135,7 +135,7 @@ error and fails the job, which also stops the cache saving (see
 | AI | `ai-provider`, `ai-model`, `ai-api-key`, `ai-base-url`, `claude-code-oauth-token`, `ai-code-context` |
 | Fixes | `create-pr`, `ai-fix`, `ai-fix-allowed-tools`, `github-token` |
 | Notifications | `notify`, `agent-prompt` |
-| Slack | `slack-webhook-url`, `slack-mention` |
+| Slack | `slack-webhook-url`, `slack-mention`, `slack-max-length` |
 | Jira | `jira-base-url`, `jira-email`, `jira-api-token`, `jira-project-key`, `jira-issue-type`, `jira-assignee-account-id`, `jira-labels` |
 | Email | `smtp-host`, `smtp-port`, `smtp-tls`, `smtp-username`, `smtp-password`, `email-from`, `email-to` |
 | GitHub issue | `issue-assignees`, `issue-labels`, `issue-mention` |
@@ -240,7 +240,27 @@ changed.
 
 - **Jira**: `jira-assignee-account-id` and `jira-labels`, for automations that
   act on assignment or labels.
-- **Slack**: `slack-mention` to ping a person or bot.
+- **Slack**: `slack-mention` to ping a person or bot. Slack gets a short
+  overview rather than the full list: counts by severity, the fix pull
+  request, then the AI triage or one line per affected package (most urgent
+  first, up to 10), and a link to the run for the details. With
+  `agent-prompt`, the prompt is added whole if it fits; if not, Slack gets a
+  pointer to the run summary, which always has it.
+  `slack-webhook-url` can also be a Workflow Builder webhook trigger
+  (`hooks.slack.com/triggers/...`). Its message step takes far less text than
+  an incoming webhook, so the message is cut to 2500 characters with a link
+  to the run (change it from 200 to 39000 with `slack-max-length`). The
+  trigger also gets these text variables, which you can declare in the
+  trigger and place in the message:
+  - `text`: the whole message, mention and title included. Use it alone.
+  - `title` and `summary`: the title, and the message without the mention
+    and title, for a message that lays out `{title}` itself.
+  - `repository`, `count`, `run_url` and `pull_request_url` (empty when
+    there is none).
+
+  Keep the wording you add around the variables short: the message step's
+  own limit (about 3000 characters) counts it too. A message step that fails
+  inside Slack is not reported back to the action.
 - **GitHub issue**: `issue-assignees`, `issue-labels`, `issue-mention`.
 - **Webhook**: the findings as JSON to any URL, including the agent prompt.
 - **Google Sheets**: one row per finding as a running log.

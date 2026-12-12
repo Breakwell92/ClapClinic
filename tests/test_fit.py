@@ -85,8 +85,6 @@ class FitTest(ClapClinicTestCase):
 class NotifierSizeTest(ClapClinicTestCase):
     env = dict(
         RUN_ENV,
-        SLACK_WEBHOOK_URL="https://hooks.example.test/slack",
-        SLACK_MENTION="<!here>",
         JIRA_BASE_URL="https://jira.example.test",
         JIRA_EMAIL="bot@example.test",
         JIRA_API_TOKEN="token",
@@ -112,10 +110,6 @@ class NotifierSizeTest(ClapClinicTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def slack_text(self, body):
-        self.cc.notify_slack("Clap Clinic: 500 new advisories", body, {})
-        return self.posted[-1]["text"]
-
     def jira_description(self, body):
         self.cc.notify_jira("Clap Clinic: 500 new advisories", body, {})
         return self.posted[-1]["fields"]["description"]
@@ -130,7 +124,6 @@ class NotifierSizeTest(ClapClinicTestCase):
     def test_large_body_fits_each_channel_and_ends_with_the_run_link(self):
         body = long_body()
         for name, send, limit in (
-            ("slack", self.slack_text, 39_000),
             ("jira", self.jira_description, 32_000),
             ("github-issue", self.issue_body, 65_000),
         ):
@@ -141,19 +134,8 @@ class NotifierSizeTest(ClapClinicTestCase):
                 self.assertGreater(len(sent), limit - 200)
                 self.assertTrue(sent.endswith(NOTE), sent[-120:])
 
-    def test_slack_prefix_counts_towards_the_limit(self):
-        # No line breaks in the body, so the cut is exact and leaves no slack
-        # for a prefix that was not counted.
-        text = self.slack_text("z" * 100_000)
-        self.assertTrue(text.startswith("<!here> *Clap Clinic: 500 new advisories*\n\nzzz"))
-        self.assertEqual(len(text), 39_000)
-        self.assertTrue(text.endswith(NOTE))
-
     def test_short_body_is_sent_unchanged(self):
         body = "1 new advisory\n- left-pad: Fresh advisory"
-        self.assertEqual(
-            self.slack_text(body), f"<!here> *Clap Clinic: 500 new advisories*\n\n{body}"
-        )
         self.assertEqual(self.jira_description(body), body)
         self.assertEqual(self.issue_body(body), body)
 
