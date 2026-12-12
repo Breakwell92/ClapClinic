@@ -222,7 +222,14 @@ that matter as inputs in the central workflow.
   in the Actions cache, which is only saved when the job succeeds. So an
   occasional repeat alert is expected: after a failed delivery, and when
   the cache is evicted after 7 days without a run, which also makes the next
-  run a first run that reports everything again.
+  run a first run that reports everything again. Renaming the repo keeps
+  the list: it is cached under the repo's numeric ID, and a list cached
+  under the name before v1.1.3 is picked up on the first run. An org
+  workflow looks the ID up with its `github-token`. If the token cannot see
+  the repo, it warns and caches the list under the name, so a rename starts
+  it again. A temporary failure (a rate limit or a server error) is retried
+  three times and then fails the job, which reports nothing, rather than
+  run without the list.
 - **`fail-on-findings`** fails the job whenever something is reported, so
   nothing is cached and the same alert repeats on every run: a recent
   advisory until it is older than `lookback-days`, and an old advisory in a

@@ -272,21 +272,90 @@ outputs:
 runs:
   using: composite
   steps:
+    # The list of reported advisories is cached under the repository's
+    # numeric ID, which stays the same when the repo is renamed. The
+    # workflow's own repo has its ID in the context; an org workflow looks
+    # up the repo it was given, with its github-token. A lookup that can
+    # never work (no access, no gh, no token) falls back to caching under
+    # the name, as before v1.1.3. Any other failure is retried, then fails
+    # the job: a wrong key would mean a run without the list, which reports
+    # everything again, while a failed job reports and saves nothing.
+    - name: Find the repository's ID
+      id: repo
+      shell: bash
+      env:
+        REPO: ${{ inputs.repository }}
+        THIS_REPO: ${{ github.repository }}
+        THIS_REPO_ID: ${{ github.repository_id }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_ENTERPRISE_TOKEN: ${{ inputs.github-token }}
+      run: |
+        # [[ =~ ]] matches the whole value; grep would pass a value with a
+        # newline in it line by line.
+        if ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+          echo "::error::repository must be owner/name."
+          exit 1
+        fi
+        by_name() {
+          echo "::warning::$1, so the list of reported advisories for $REPO is cached under its name, and starts again if the repo is renamed."
+          echo "key=git-swabbed-seen-$REPO/" >> "$GITHUB_OUTPUT"
+          exit 0
+        }
+        lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+        if [ "$(lower "$REPO")" = "$(lower "$THIS_REPO")" ]; then
+          if [[ "$THIS_REPO_ID" =~ ^[0-9]+$ ]]; then
+            echo "key=git-swabbed-repo-$THIS_REPO_ID/" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          by_name "This server gives no repository ID"
+        fi
+        command -v gh >/dev/null || by_name "gh is not installed on this runner"
+        [ -n "$GH_TOKEN" ] || by_name "github-token is empty"
+        host=${GITHUB_SERVER_URL:-https://github.com}
+        host=${host#*://}
+        err=$(mktemp)
+        for attempt in 1 2 3; do
+          id=$(gh api --hostname "$host" "repos/$REPO" --jq .id 2>"$err") || id=""
+          if [[ "$id" =~ ^[0-9]+$ ]]; then
+            echo "key=git-swabbed-repo-$id/" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Not found, no access or a bad token will not change on a retry;
+          # a rate limit (also a 403) or a server error may.
+          if grep -Eq 'HTTP 40[134]' "$err" && ! grep -qi 'rate limit' "$err"; then
+            by_name "Could not look up the ID of $REPO ($(tail -n 1 "$err"))"
+          fi
+          [ "$attempt" = 3 ] || sleep $((attempt * 10))
+        done
+        echo "::error::Could not look up the ID of $REPO after 3 tries ($(tail -n 1 "$err")). The job fails rather than run without the list of reported advisories."
+        exit 1
+
     # Remembers which advisories were already reported, so a multi-day lookback on
     # a daily schedule does not notify twice for the same advisory.
     - name: Restore list of advisories already reported
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .git-swabbed
-        # The / after the repository ends the prefix: with a - instead,
-        # org/app would also match org/app-web's list.
+        # The key ends in / so that one repo's prefix cannot match another's
+        # (org/app and org/app-web, or IDs 12 and 123).
+        key: ${{ steps.repo.outputs.key }}${{ github.run_id }}
+        restore-keys: ${{ steps.repo.outputs.key }}
+
+    # Before v1.1.3 the list was cached under the repository's name. When
+    # there is no list under the ID yet, restore that one; the step above
+    # saves it under the ID at the end of the job.
+    - name: Restore the list saved under the repository's name
+      if: hashFiles('.git-swabbed/**') == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .git-swabbed
         key: git-swabbed-seen-${{ inputs.repository }}/${{ github.run_id }}
         restore-keys: git-swabbed-seen-${{ inputs.repository }}/
 
     # Before the rename from Clap Clinic the list was cached as .clap-clinic.
-    # When there is no list under the new name yet, restore the old one and
-    # move it, so nothing is reported twice. The cache step above saves it
-    # under the new name at the end of the job.
+    # When there is no list under the ID or the new name yet, restore the old
+    # one and move it, so nothing is reported twice. The cache step above
+    # saves it under the ID at the end of the job.
     # Old keys had no end marker after the repository, so in an org workflow
     # this can pick up the list of a repo whose name starts with this one's
     # (org/app-web for org/app). It runs once, and the worst case is the same
