@@ -1449,8 +1449,11 @@ def main():
         except Exception as e:
             print(f"::warning::Could not add exploit signals: {e}")
 
+    # Most urgent first; on a baseline, what a normal run would report goes
+    # before old debt, so the AI (which gets the first few) sees it.
     findings.sort(key=lambda f: (
-        not f.get("malicious"), not f.get("known_exploited", False), -f.get("epss", 0)
+        not f.get("malicious"), not f.get("known_exploited", False),
+        not reported_without_baseline(f), -f.get("epss", 0),
     ))
     title = notification_title(
         findings, ("first" if first_run else "baseline") if baseline else None
@@ -1468,7 +1471,7 @@ def main():
         print(f"::warning::AI triage failed, sending the plain list instead: {e}")
     if triage and len(findings) > AI_FINDINGS_LIMIT:
         triage = (f"{triage.rstrip()}\n\n(AI triage covers the {AI_FINDINGS_LIMIT} most urgent "
-                  f"of {len(findings)} advisories; the full list follows.)")
+                  f"of {len(findings)} advisories listed.)")
 
     pr_url = None
     if env("CREATE_PR").lower() == "true":

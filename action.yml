@@ -65,7 +65,9 @@ inputs:
     description: >
       Set to "true" to make the job fail when new advisories are found. On a
       baseline scan, advisories older than lookback-days do not fail the job,
-      so the next run is not a first run again.
+      so that the cache is saved. A failing job saves nothing, so while a
+      baseline scan also finds a fresh advisory or malware, each run is a
+      first run again and repeats the whole report.
     default: ""
   osv-scanner-version:
     description: >-

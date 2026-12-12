@@ -276,7 +276,27 @@ class AiTriageLimitTest(BaselineTestCase):
             payload = self.run_main()[3]
         limit = self.cc.AI_FINDINGS_LIMIT
         self.assertIn(f"Triage.\n\n(AI triage covers the {limit} most urgent of {limit + 2} "
-                      "advisories; the full list follows.)", payload["text"])
+                      "advisories listed.)", payload["text"])
+
+    def test_no_note_at_exactly_the_limit(self):
+        many = os.path.join(self.state, "exact.json")
+        limit = self.cc.AI_FINDINGS_LIMIT
+        vulns = [{"id": f"GHSA-exac-{n:04d}", "summary": "Old", "published": "2022-03-01T00:00:00Z"}
+                 for n in range(limit)]
+        with open(many, "w") as f:
+            json.dump({"results": [{"source": {"path": "/github/workspace/package-lock.json"},
+                                    "packages": [{"package": {"name": "left-pad", "version": "1.0.0",
+                                                              "ecosystem": "npm"},
+                                                  "vulnerabilities": vulns}]}]}, f)
+        self.reload(SCAN_FILE=many)
+        with mock.patch.object(self.cc, "ai_triage", return_value="Triage."):
+            payload = self.run_main()[3]
+        self.assertEqual(len(payload["findings"]), limit)
+        self.assertNotIn("AI triage covers", payload["text"])
+
+    def test_fresh_advisories_sort_before_old_debt(self):
+        _, _, _, payload = self.run_main()
+        self.assertEqual(payload["findings"][0]["id"], FRESH)
 
 
 class MainImageBaselineTest(BaselineTestCase):
