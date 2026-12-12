@@ -85,7 +85,7 @@ def load_config_file():
 load_config_file()
 
 NOW = datetime.now(timezone.utc)
-LOOKBACK_DAYS = int(env("LOOKBACK_DAYS", "2"))
+LOOKBACK_DAYS = int(env("LOOKBACK_DAYS", "7"))
 SCAN_FILE = env("SCAN_FILE", "osv-results.json")
 SEEN_FILE = env("SEEN_FILE", ".clap-clinic/seen.json")
 # WATCH_REPOSITORY differs from GITHUB_REPOSITORY when one central workflow

@@ -22,7 +22,7 @@ inputs:
       from the file. Use "none" to ignore the file.
     default: .github/clap-clinic.json
   lookback-days:
-    description: How many days back to look for newly published advisories. Default 2.
+    description: How many days back to look for newly published advisories. Default 7.
     default: ""
   images:
     description: >
@@ -224,7 +224,7 @@ outputs:
 runs:
   using: composite
   steps:
-    # Remembers which advisories were already reported, so a 2-day lookback on
+    # Remembers which advisories were already reported, so a multi-day lookback on
     # a daily schedule does not notify twice for the same advisory.
     - name: Restore list of advisories already reported
       uses: actions/cache@v4

@@ -28,7 +28,7 @@ jobs:
         with:
           # Non-sensitive settings can instead live in .github/clap-clinic.json
           # in the repo (see example-config.json). Anything set here wins.
-          lookback-days: "2"
+          lookback-days: "7"
           # Also scan container images (pulled with Docker):
           # images: ghcr.io/your-org/app:latest
 
