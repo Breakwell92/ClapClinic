@@ -41,12 +41,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Run shellcheck
+        # Pinned shellcheck image (v0.12.0, by digest) so a runner image
+        # update cannot change the result.
         # SC2016 is excluded on purpose: the installer writes literal
         # GitHub expressions such as '${{ secrets.X }}' into the generated
         # workflow, so those single quotes must not expand.
         run: |
-          shellcheck --version
-          shellcheck --exclude=SC2016 installer/gh-clap-clinic
+          docker run --rm -v "$PWD:/src:ro" \
+            koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 \
+            --exclude=SC2016 /src/installer/gh-clap-clinic
 
   bash32:
     name: Installer syntax under bash 3.2
@@ -103,8 +106,23 @@ jobs:
           python3 - <<'EOF'
           import yaml
 
+
+          class UniqueKeyLoader(yaml.SafeLoader):
+              """SafeLoader that rejects duplicate keys, as GitHub does."""
+
+              def construct_mapping(self, node, deep=False):
+                  seen = set()
+                  for key_node, _ in node.value:
+                      key = self.construct_object(key_node, deep=deep)
+                      if key in seen:
+                          raise yaml.constructor.ConstructorError(
+                              None, None, f"duplicate key {key!r}", key_node.start_mark)
+                      seen.add(key)
+                  return super().construct_mapping(node, deep=deep)
+
+
           with open("action.yml", encoding="utf-8") as f:
-              action = yaml.safe_load(f)
+              action = yaml.load(f, Loader=UniqueKeyLoader)
           assert isinstance(action, dict), "action.yml is not a mapping"
           for key in ("name", "description", "runs"):
               assert key in action, f"action.yml is missing '{key}'"
