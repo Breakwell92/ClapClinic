@@ -59,7 +59,8 @@ class ActionPinTest(unittest.TestCase):
                 text = f.read()
             with self.subTest(name=name):
                 after = text.split("uses: actions/checkout@", 1)[1].split("uses:", 1)[0]
-                self.assertIn("persist-credentials: false", after)
+                # A real setting line, not a comment that mentions it.
+                self.assertRegex(after, re.compile(r"^\s+persist-credentials:\s*false\s*$", re.M))
 
 
 if __name__ == "__main__":
