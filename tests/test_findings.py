@@ -74,6 +74,58 @@ class LoadFindingsTest(ClapClinicTestCase):
         self.assertEqual(f["aliases"], ["CVE-2026-99999"])
         self.assertEqual(f["severity"], "HIGH")  # database_specific wins over CVSS
 
+    def load_report(self, report):
+        path = os.path.join(self.tmpdir, "report.json")
+        with open(path, "w") as f:
+            json.dump(report, f)
+        return self.cc.load_findings({}, path)
+
+    def fresh_report(self):
+        with open(fixture("fresh.json")) as f:
+            return json.load(f)
+
+    def test_package_repeated_for_the_same_lockfile_is_reported_once(self):
+        # osv-scanner 2.7's transitive-dependency step adds a second result
+        # for the same path (source type "unknown") that lists the direct
+        # package again with the same advisories.
+        report = self.fresh_report()
+        [result] = report["results"]
+        repeat = json.loads(json.dumps(result))
+        repeat["source"]["type"] = "unknown"
+        report["results"].append(repeat)
+        findings = self.load_report(report)
+        self.assertEqual([f["key"] for f in findings], ["GHSA-fres-h000-0001|left-pad"])
+
+    def test_repeat_listing_the_advisory_under_its_alias_is_reported_once(self):
+        report = self.fresh_report()
+        [result] = report["results"]
+        repeat = json.loads(json.dumps(result))
+        vuln = repeat["packages"][0]["vulnerabilities"][0]
+        vuln["aliases"] = [vuln["id"]]
+        vuln["id"] = "CVE-2026-12345"
+        report["results"].append(repeat)
+        self.assertEqual(len(self.load_report(report)), 1)
+
+    def test_same_package_in_another_lockfile_is_still_reported(self):
+        report = self.fresh_report()
+        [result] = report["results"]
+        other = json.loads(json.dumps(result))
+        other["source"]["path"] = os.path.join(
+            os.path.dirname(result["source"]["path"]) or ".", "web", "package-lock.json")
+        report["results"].append(other)
+        findings = self.load_report(report)
+        self.assertEqual(len(findings), 2)
+        self.assertEqual(len({f["lockfile"] for f in findings}), 2)
+
+    def test_another_version_in_the_same_lockfile_is_still_reported(self):
+        report = self.fresh_report()
+        [result] = report["results"]
+        pkg = json.loads(json.dumps(result["packages"][0]))
+        pkg["package"]["version"] = "1.1.0"
+        result["packages"].append(pkg)
+        findings = self.load_report(report)
+        self.assertEqual(sorted(f["installed_version"] for f in findings), ["1.0.0", "1.1.0"])
+
     def test_already_seen_key_is_skipped(self):
         seen = {"GHSA-fres-h000-0001|left-pad": (FIXED_NOW - timedelta(days=1)).isoformat()}
         self.assertEqual(self.load("fresh.json", seen), [])

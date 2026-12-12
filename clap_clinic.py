@@ -295,6 +295,11 @@ def load_findings(seen, path=None, label=None, new=None, baseline=False):
         else NOW - timedelta(days=NEW_DEPENDENCY_LOOKBACK_DAYS)
     )
     findings = []
+    # Advisory IDs and aliases already reported, per (lockfile, package,
+    # version), across the whole report: the same issue often appears as both
+    # GHSA and CVE, and osv-scanner can list a package twice for one lockfile
+    # (its transitive-dependency step adds a second result for the same path).
+    covered_by_package = {}
     for result in report.get("results") or []:
         source = (result.get("source") or {}).get("path", "")
         for pkg in result.get("packages") or []:
@@ -309,7 +314,7 @@ def load_findings(seen, path=None, label=None, new=None, baseline=False):
             for group in pkg.get("groups") or []:
                 for gid in group.get("ids") or []:
                     group_severity[gid] = group.get("max_severity", "")
-            covered = set()  # the same issue often appears as both GHSA and CVE
+            covered = covered_by_package.setdefault((lockfile, str(name), str(version)), set())
             for vuln in pkg.get("vulnerabilities") or []:
                 vid = vuln.get("id", "?")
                 ids = {vid, *(vuln.get("aliases") or [])}
