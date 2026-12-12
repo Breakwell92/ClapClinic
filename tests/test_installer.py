@@ -192,14 +192,34 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
         self.assertNotIn("default_workflow_permissions", "".join(self.gh_calls))
 
     def test_unknown_repo_skips_the_question(self):
-        # gh cannot tell which repo this is (several remotes, none set as
-        # default): no question, no change, a pointer instead.
+        # gh repo view fails (no GitHub remote): no question, no change, a
+        # pointer instead.
         _, config = self.run_installer(["slack", "none", "y", "y", "n"],
                                        env={"STUB_GH_REPO_FAILS": "1"})
         self.assertEqual(self.gh_calls, [REPO_VIEW_CALL])
         self.assertIn("Could not tell which GitHub repo this is", self.result.stdout)
         # The "y" meant for the setting went to the agent prompt question.
         self.assertIs(config["agent-prompt"], True)
+
+    def test_fork_clone_without_a_default_skips_the_question(self):
+        # origin = a fork, upstream = the org repo, no gh repo set-default:
+        # gh would quietly pick upstream, so nothing is asked or changed.
+        _, config = self.run_installer(["slack", "none", "y", "y", "n"],
+                                       env={"STUB_GIT_REMOTES": "origin upstream"})
+        self.assertEqual(self.gh_calls, [])
+        self.assertIn("several git remotes and no default set", self.result.stdout)
+        self.assertIs(config["agent-prompt"], True)
+
+    def test_fork_clone_with_a_default_is_asked(self):
+        self.run_installer(["slack", "none", "y", "y", "n", "n"],
+                           env={"STUB_GIT_REMOTES": "origin upstream",
+                                "STUB_GIT_GH_DEFAULT": "1"})
+        self.assertEqual(self.gh_calls, [REPO_VIEW_CALL, PR_PERMISSION_CALL])
+
+    def test_empty_repo_name_skips_the_question(self):
+        self.run_installer(["slack", "none", "y", "y", "n"], env={"STUB_GH_REPO": ""})
+        self.assertEqual(self.gh_calls, [REPO_VIEW_CALL])
+        self.assertIn("Could not tell which GitHub repo this is", self.result.stdout)
 
     def test_pr_permission_is_not_set_after_a_no(self):
         self.run_installer(["slack", "none", "y", "n", "n", "n"])

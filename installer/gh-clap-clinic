@@ -138,10 +138,16 @@ if confirm "Open pull requests that update affected npm and Composer dependencie
   settings+=('"create-pr": true')
   permissions=("contents: write" "pull-requests: write" ${permissions[@]+"${permissions[@]:1}"})
   # The workflow token can only open pull requests once the repo allows it.
-  # Name the repo explicitly: in a fork clone gh api's {owner}/{repo} can
-  # resolve to the upstream repo, while gh repo view refuses when unsure.
+  # Name the repo explicitly. With several remotes (a fork clone with an
+  # upstream) and no "gh repo set-default", gh api's {owner}/{repo} and gh
+  # repo view both quietly pick the upstream repo, so ask nothing then.
   setting='"Allow GitHub Actions to create and approve pull requests" (Settings > Actions > General)'
-  if ! repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) || [ -z "$repo" ]; then
+  repo=""
+  if [ "$(git remote | wc -l | tr -d ' ')" -gt 1 ] &&
+    ! git config --get-regexp '^remote\..*\.gh-resolved$' >/dev/null 2>&1; then
+    echo "This repo has several git remotes and no default set, so it is not clear which" \
+      "GitHub repo to change (run: gh repo set-default). Fix pull requests need $setting."
+  elif ! repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) || [ -z "$repo" ]; then
     echo "Could not tell which GitHub repo this is (try: gh repo set-default). Fix pull requests" \
       "need $setting."
   elif confirm "Turn on $setting for $repo now? Workflows there will then be able to approve pull requests too" "y"; then

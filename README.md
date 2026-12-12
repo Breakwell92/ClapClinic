@@ -79,7 +79,9 @@ requests, then:
   or stored locally;
 - with fix pull requests, offers to turn on "Allow GitHub Actions to create
   and approve pull requests" (Settings > Actions > General) for the repo
-  that `gh repo view` names, which needs admin access. Workflows in that repo
+  that `gh repo view` names, which needs admin access. In a clone with several
+  remotes it asks only after `gh repo set-default`, since otherwise gh may pick
+  the upstream repo. Workflows in that repo
   can then approve pull requests too. Nothing else changes: the repo's
   default token permissions are left as they are;
 - tells you to commit, push and run the workflow once.
