@@ -105,10 +105,15 @@ Clap Clinic does not need it: it pushes fix pull requests with its own
 ## Settings
 
 Credentials go in GitHub secrets and are passed to the action as inputs.
-Everything non-sensitive can either be an input or live in
-`.github/clap-clinic.json` in the repo; an input always wins. The file
-refuses credentials and the addresses credentials are sent to, so nobody who
-can edit it can redirect a token.
+Most other settings can either be an input or live in
+`.github/clap-clinic.json` in the repo; a non-empty input always wins. The
+file refuses credentials and the addresses credentials are sent to, so nobody
+who can edit it can redirect a token. It also refuses `scan-path`,
+`osv-scanner-version`, `repository` and `config-file`, which the action needs
+before it reads the file: pass those as inputs. A refused or unknown setting,
+or a file that is not valid JSON, is reported as an error and fails the job,
+which also stops the cache saving (see
+[Which advisories are reported](#which-advisories-are-reported)).
 
 | Group | Settings |
 | --- | --- |
@@ -129,12 +134,28 @@ Each setting is described in `action.yml`.
 ### Who can change the settings file
 
 The settings file cannot take credentials, but anyone who can edit
-`.github/clap-clinic.json` can change how Clap Clinic behaves: which AI
-provider and model it uses, whether it opens fix pull requests, and whether
-the AI may change code. Protect the default branch and add a CODEOWNERS
-entry such as `/.github/ @your-org/security` so changes need a review. For
-tighter control, pass those settings as inputs from repository or
-organisation variables instead, since an input always wins over the file.
+`.github/clap-clinic.json` can change how Clap Clinic behaves, including:
+
+- which AI provider and model it uses, and whether it opens fix pull requests
+  and lets the AI change code (`ai-provider`, `ai-model`, `create-pr`,
+  `ai-fix`);
+- which tools the AI fix may use (`ai-fix-allowed-tools`): adding `Bash` lets
+  it run commands on the runner;
+- where advisory details go, for channels whose credentials are set
+  (`email-to`, `jira-project-key`, `issue-*`).
+
+Protect the default branch and require a review for changes under
+`.github/`: add a CODEOWNERS entry such as `/.github/ @your-org/security` (or
+a person, on a personal account) and turn on "Require review from Code
+Owners" in the branch protection rule. For tighter control, pass these
+settings as inputs from repository or organisation variables; an input wins
+over the file, but only when it is set, so an empty variable falls back to
+the file.
+
+With the all-repos workflow, each watched repo's own settings file is read
+and used with the central workflow's secrets and token, so anyone who can
+merge into a watched repo can change these settings for it. Set the ones
+that matter as inputs in the central workflow.
 
 ## Which advisories are reported
 
@@ -151,12 +172,17 @@ organisation variables instead, since an input always wins over the file.
   `auto` (the default) does it when there is no package snapshot from an
   earlier run; `false` never does; `true` does it on every run while set, so
   set it for one run to re-baseline. The title says "first scan" or
-  "baseline scan".
+  "baseline scan". A re-baseline still leaves out what was reported in the
+  last 30 days, which the seen list remembers.
 - **Repeats.** The list of reported advisories and the package snapshot live
   in the Actions cache, which is only saved when the job succeeds. So an
   occasional repeat alert is expected: after a failed delivery, and when
   the cache is evicted after 7 days without a run, which also makes the next
   run a first run that reports everything again.
+- **`fail-on-findings`** fails the job whenever something is reported, so
+  nothing is cached and the same alert repeats on every run: a recent
+  advisory until it is older than `lookback-days`, and an old advisory in a
+  new dependency until it is fixed.
 - **`fail-on-findings` on a first run** fails the job only for what a normal
   run would report (a recent advisory, malware or a new dependency), so the
   cache is still saved. While one of those is present, each run fails, the
@@ -215,9 +241,11 @@ changed.
 - osv-scanner is pinned to v2.7.1 (`osv-scanner-version`), and the download is
   checked against the release's published SHA-256 checksums. Claude Code is
   pinned to version 2.1.346.
-- The AI triage and the AI fix see at most the 30 most urgent findings, so a
-  large first run stays within the model's limits. The message still lists
-  every finding.
+- The AI triage, the AI fix and the `agent-prompt` prompt cover at most the
+  30 most urgent findings, so a large first run stays within a model's
+  limits. The workflow run summary, email, webhook and Google Sheets get
+  every finding; Slack, Jira and GitHub issue messages are cut to fit each
+  service's size limit and link to the run for the rest.
 - The Google Sheets log has a "New dependency" column at the end (column O).
   A sheet that already had a header row does not get the new heading: type
   "New dependency" into O1.
