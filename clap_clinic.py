@@ -941,6 +941,14 @@ SHEET_HEADER = [
 ]
 
 
+def sheet_range(tab, cells=""):
+    """An A1 range on the tab, URL-encoded for the path. The tab name is
+    always quoted, doubling any ' in it, so names with spaces or other
+    characters work: 'Security log'!A1:A1."""
+    quoted = "'" + tab.replace("'", "''") + "'"
+    return urllib.parse.quote(f"{quoted}!{cells}" if cells else quoted, safe="")
+
+
 def notify_google_sheets(title, body, ctx):
     """Appends one row per finding to a Google Sheet, as a running log. Share
     the sheet with the service account's email address as an editor."""
@@ -965,7 +973,7 @@ def notify_google_sheets(title, body, ctx):
         ])
 
     # Add the header row the first time, when the tab is still empty.
-    req = urllib.request.Request(base + urllib.parse.quote(f"{tab}!A1:A1", safe=""), headers=auth)
+    req = urllib.request.Request(base + sheet_range(tab, "A1:A1"), headers=auth)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             if not json.loads(resp.read().decode()).get("values"):
@@ -975,7 +983,7 @@ def notify_google_sheets(title, body, ctx):
 
     # RAW keeps every value as plain text, so nothing is run as a formula.
     post_json(
-        base + urllib.parse.quote(tab, safe="")
+        base + sheet_range(tab)
         + ":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",
         {"values": rows},
         auth,
