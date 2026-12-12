@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Unit tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+
+  shellcheck:
+    name: shellcheck installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run shellcheck
+        # Pinned shellcheck image (v0.12.0, by digest) so a runner image
+        # update cannot change the result.
+        # SC2016 is excluded on purpose: the installer writes literal
+        # GitHub expressions such as '${{ secrets.X }}' into the generated
+        # workflow, so those single quotes must not expand.
+        run: |
+          docker run --rm -v "$PWD:/src:ro" \
+            koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 \
+            --exclude=SC2016 /src/installer/gh-clap-clinic
+
+  bash32:
+    name: Installer syntax under bash 3.2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: bash -n in bash:3.2
+        # bash:3.2 has no Node, so run it with docker rather than as a job
+        # container (actions/checkout needs Node). Image pinned by digest.
+        run: |
+          docker run --rm -v "$PWD:/src:ro" \
+            bash:3.2@sha256:c96e207d53f6a1cd1758e53319fb534940b0715547f0db50b498e36db743015a \
+            bash -n /src/installer/gh-clap-clinic
+
+  workflow-lint:
+    name: actionlint examples and action.yml parse
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_VERSION: "1.7.12"
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install actionlint (checksum verified)
+        run: |
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tarball}"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -version
+      - name: actionlint example workflows
+        # actionlint only treats files under .github/workflows as workflows,
+        # so lint copies of the examples from a temp project.
+        run: |
+          lintdir="$RUNNER_TEMP/examples"
+          mkdir -p "$lintdir/.github/workflows"
+          cp example-workflow.yml example-org-workflow.yml "$lintdir/.github/workflows/"
+          cd "$lintdir"
+          "$RUNNER_TEMP/actionlint" -no-color \
+            .github/workflows/example-workflow.yml \
+            .github/workflows/example-org-workflow.yml
+      - name: Parse action.yml
+        run: |
+          python3 -m pip install --disable-pip-version-check pyyaml==6.0.3
+          python3 - <<'EOF'
+          import yaml
+
+
+          class UniqueKeyLoader(yaml.SafeLoader):
+              """SafeLoader that rejects duplicate keys, as GitHub does."""
+
+              def construct_mapping(self, node, deep=False):
+                  seen = set()
+                  for key_node, _ in node.value:
+                      key = self.construct_object(key_node, deep=deep)
+                      if key in seen:
+                          raise yaml.constructor.ConstructorError(
+                              None, None, f"duplicate key {key!r}", key_node.start_mark)
+                      seen.add(key)
+                  return super().construct_mapping(node, deep=deep)
+
+
+          with open("action.yml", encoding="utf-8") as f:
+              action = yaml.load(f, Loader=UniqueKeyLoader)
+          assert isinstance(action, dict), "action.yml is not a mapping"
+          for key in ("name", "description", "runs"):
+              assert key in action, f"action.yml is missing '{key}'"
+          print(f"action.yml OK: {action['name']!r}, runs.using={action['runs'].get('using')!r}")
+          EOF
