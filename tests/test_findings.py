@@ -96,6 +96,32 @@ class LoadFindingsTest(ClapClinicTestCase):
         findings = self.load_report(report)
         self.assertEqual([f["key"] for f in findings], ["GHSA-fres-h000-0001|left-pad"])
 
+    def test_transitive_repeat_with_a_normalised_version_is_reported_once(self):
+        # requirements.txt "Django==3.2" comes back as 3.2 in the lockfile
+        # result and as 3.2.0 in the transitive one.
+        report = self.fresh_report()
+        [result] = report["results"]
+        repeat = json.loads(json.dumps(result))
+        repeat["source"]["type"] = "unknown"
+        repeat["packages"][0]["package"]["version"] = "1.0.0.0"
+        # The transitive result can come first; the lockfile's entry wins.
+        report["results"].insert(0, repeat)
+        findings = self.load_report(report)
+        self.assertEqual([f["installed_version"] for f in findings], ["1.0.0"])
+
+    def test_package_only_in_the_transitive_result_is_reported(self):
+        report = self.fresh_report()
+        [result] = report["results"]
+        extra = json.loads(json.dumps(result))
+        extra["source"]["type"] = "unknown"
+        extra["packages"][0]["package"]["name"] = "pad-core"
+        for vuln in extra["packages"][0]["vulnerabilities"]:
+            for aff in vuln.get("affected") or []:
+                aff.setdefault("package", {})["name"] = "pad-core"
+        report["results"].append(extra)
+        findings = self.load_report(report)
+        self.assertEqual(sorted(f["package"] for f in findings), ["left-pad", "pad-core"])
+
     def test_repeat_listing_the_advisory_under_its_alias_is_reported_once(self):
         report = self.fresh_report()
         [result] = report["results"]

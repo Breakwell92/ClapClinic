@@ -295,12 +295,20 @@ def load_findings(seen, path=None, label=None, new=None, baseline=False):
         else NOW - timedelta(days=NEW_DEPENDENCY_LOOKBACK_DAYS)
     )
     findings = []
-    # Advisory IDs and aliases already reported, per (lockfile, package,
-    # version), across the whole report: the same issue often appears as both
-    # GHSA and CVE, and osv-scanner can list a package twice for one lockfile
-    # (its transitive-dependency step adds a second result for the same path).
-    covered_by_package = {}
-    for result in report.get("results") or []:
+    # Advisory IDs and aliases already reported, across the whole report: the
+    # same issue often appears as both GHSA and CVE, and osv-scanner's
+    # transitive-dependency step adds a second result for a lockfile (source
+    # type "unknown", same path) that lists its direct packages again, with
+    # the version normalised ("3.2" in requirements.txt comes back as
+    # "3.2.0"). So those results are read last and checked against every
+    # version of the package already reported for that lockfile, while a
+    # lockfile's own entries are told apart by version.
+    covered_by_package = {}  # (lockfile, name, version) -> ids
+    covered_by_name = {}  # (lockfile, name) -> ids, over all versions
+    results = [r for r in report.get("results") or [] if isinstance(r, dict)]
+    results.sort(key=lambda r: (r.get("source") or {}).get("type") == "unknown")
+    for result in results:
+        transitive = (result.get("source") or {}).get("type") == "unknown"
         source = (result.get("source") or {}).get("path", "")
         for pkg in result.get("packages") or []:
             info = pkg.get("package") or {}
@@ -315,6 +323,7 @@ def load_findings(seen, path=None, label=None, new=None, baseline=False):
                 for gid in group.get("ids") or []:
                     group_severity[gid] = group.get("max_severity", "")
             covered = covered_by_package.setdefault((lockfile, str(name), str(version)), set())
+            covered_any_version = covered_by_name.setdefault((lockfile, str(name)), set())
             for vuln in pkg.get("vulnerabilities") or []:
                 vid = vuln.get("id", "?")
                 ids = {vid, *(vuln.get("aliases") or [])}
@@ -330,9 +339,10 @@ def load_findings(seen, path=None, label=None, new=None, baseline=False):
                     is_new and (new_cutoff is None or published >= new_cutoff)
                 ):
                     continue
-                if ids & covered:
+                if ids & covered or (transitive and ids & covered_any_version):
                     continue
                 covered |= ids
+                covered_any_version |= ids
                 key = f"{vid}|{name}" + (f"|{label}" if label else "")
                 if key in seen:
                     continue
