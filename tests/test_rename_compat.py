@@ -174,11 +174,10 @@ class LeftoverNameTest(unittest.TestCase):
         with open(os.path.join(ROOT, "git_swabbed.py")) as f:
             lines = [l.strip() for l in f if re.search(r"clap[-_ ]?clinic", l, re.I)]
         allowed = ('CONFIG_OLD = ".github/clap-clinic.json"', '"labels": csv("JIRA_LABELS", "security,clap-clinic")',
-                   '"event": "clap_clinic.findings"', 'return path.startswith((".git-swabbed/", ".clap-clinic/"))',
-                   "# Kept from before")
+                   '"event": "clap_clinic.findings"', 'return path.startswith((".git-swabbed/", ".clap-clinic/"))')
         for line in lines:
             with self.subTest(line=line):
-                self.assertTrue(line.startswith(allowed) or "rename" in line, line)
+                self.assertTrue(line.startswith(allowed), line)
 
 
 class InstallerOldWorkflowTest(unittest.TestCase):
