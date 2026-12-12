@@ -36,6 +36,14 @@ inputs:
       How far back the new-dependency check looks: "all" (the default) or a
       number of days. A new package always gets at least lookback-days.
     default: ""
+  baseline:
+    description: >
+      "auto" (the default) reports every current advisory, whatever its age,
+      when there is no package snapshot from an earlier run: the first run,
+      or after the cache was lost (7 days without a run). Later runs go back
+      to new advisories and new dependencies. "false" never does this. "true"
+      does it on every run while set, so use it once to re-baseline.
+    default: ""
   images:
     description: >
       Container images to scan as well, comma separated, for example
@@ -322,6 +330,7 @@ runs:
         LOOKBACK_DAYS: ${{ inputs.lookback-days }}
         NEW_DEPENDENCY_CHECK: ${{ inputs.new-dependency-check }}
         NEW_DEPENDENCY_LOOKBACK: ${{ inputs.new-dependency-lookback }}
+        BASELINE: ${{ inputs.baseline }}
         FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         SCAN_FILE: ${{ runner.temp }}/osv-results.json
         SEEN_FILE: .clap-clinic/seen.json

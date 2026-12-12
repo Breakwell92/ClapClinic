@@ -201,6 +201,8 @@ class MainNewDependencyTest(ClapClinicTestCase):
         self.assertEqual(self.run_main()[:2], (0, 0))
 
     def test_no_snapshot_reports_nothing_extra_and_saves_one(self):
+        # Without baseline (DEV-179), which would report everything.
+        self.cc.BASELINE = "false"
         self.assertIsNone(self.cc.load_packages())
         self.assertEqual(self.run_main()[:2], (0, 0))
         self.assertEqual(self.cc.load_packages(), {lock(): [["PyPI", "requests", "2.19.0"]]})
