@@ -1,6 +1,7 @@
 """Offline tests for the config file rules and notification channel selection."""
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -213,8 +214,32 @@ class SelectChannelsTest(unittest.TestCase):
         self.assertEqual(chosen, ["slack"])
         self.assertEqual(
             errors,
-            ["Channel 'jira' is selected but these are not set: JIRA_EMAIL, JIRA_API_TOKEN"],
+            ["Channel 'jira' is selected but these settings are not set: jira-email, "
+             "jira-api-token. Set them as action inputs; jira-email can also go in the "
+             "config file."],
         )
+
+    def test_input_only_settings_do_not_mention_the_config_file(self):
+        _, errors = self.select("slack")
+        self.assertEqual(errors, ["Channel 'slack' is selected but these settings are not set: "
+                                  "slack-webhook-url. Set them as action inputs."])
+
+    def test_missing_settings_are_named_by_inputs_that_set_them(self):
+        # action.yml maps each input to the env var the script reads, in the
+        # env of the step that runs it; the error must name an input that
+        # really sets that var there.
+        from test_rename_compat import action_step
+        step = action_step("Triage with AI and notify")
+        env = step.split("\n      env:\n", 1)[1].split("\n      run:", 1)[0]
+        pairs = re.findall(r"^        ([A-Z][A-Z0-9_]*): \$\{\{ inputs\.([a-z0-9-]+) \}\}$", env, re.M)
+        mapped = dict(pairs)
+        self.assertEqual(len(mapped), len(pairs))  # no name mapped twice
+        cc = load_git_swabbed(self, {})
+        names = [v for required, _ in cc.CHANNELS.values() for v in required]
+        self.assertIn("GH_TOKEN", names)
+        for var in names:
+            with self.subTest(var):
+                self.assertEqual(cc.input_name(var), mapped.get(var))
 
     def test_explicit_list_errors_on_unknown_names(self):
         chosen, errors = self.select("slack,teams", SLACK_WEBHOOK_URL="x")

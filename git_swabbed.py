@@ -1299,6 +1299,13 @@ CHANNELS = {
 EXPLICIT_ONLY = {"github-issue"}
 
 
+def input_name(var):
+    """The action input (also the config-file key) that sets env var var,
+    for messages: users set inputs, not the env names action.yml maps them
+    to. tests/test_config_and_channels.py checks these against action.yml."""
+    return {"GH_TOKEN": "github-token"}.get(var, var.lower().replace("_", "-"))
+
+
 def select_channels():
     """Returns (channels to use, configuration errors).
 
@@ -1322,7 +1329,13 @@ def select_channels():
             continue
         missing = [v for v in CHANNELS[name][0] if not env(v)]
         if missing:
-            errors.append(f"Channel '{name}' is selected but these are not set: {', '.join(missing)}")
+            names = [input_name(v) for v in missing]
+            filable = [n for n in names if n in FILE_SETTINGS]
+            errors.append(
+                f"Channel '{name}' is selected but these settings are not set: "
+                f"{', '.join(names)}. Set them as action inputs"
+                + (f"; {', '.join(filable)} can also go in the config file" if filable else "")
+                + ".")
         elif name not in chosen:
             chosen.append(name)
     return chosen, errors
