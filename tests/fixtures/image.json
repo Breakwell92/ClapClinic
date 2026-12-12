@@ -10,10 +10,11 @@
             "ecosystem": "Alpine:v3.19",
             "image_origin_details": {"index": 0}
           },
-          "groups": [{"ids": ["CVE-2026-11111"], "aliases": ["CVE-2026-11111"], "max_severity": "9.8"}],
+          "groups": [{"ids": ["ALPINE-CVE-2026-11111"], "aliases": ["ALPINE-CVE-2026-11111", "CVE-2026-11111"], "max_severity": "9.8"}],
           "vulnerabilities": [
             {
-              "id": "CVE-2026-11111",
+              "id": "ALPINE-CVE-2026-11111",
+              "aliases": ["CVE-2026-11111"],
               "summary": "OpenSSL issue in the base image",
               "published": "2026-12-09T00:00:00Z",
               "modified": "2026-12-09T00:00:00Z",
@@ -25,7 +26,8 @@
               ]
             },
             {
-              "id": "CVE-2021-22222",
+              "id": "ALPINE-CVE-2021-22222",
+              "aliases": ["CVE-2021-22222"],
               "summary": "Old OpenSSL issue",
               "published": "2021-05-01T00:00:00Z",
               "modified": "2021-05-01T00:00:00Z",

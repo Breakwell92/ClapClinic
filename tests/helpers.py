@@ -24,20 +24,11 @@ if REPO_ROOT not in sys.path:
 # The clock every test runs at. Fixture dates are chosen relative to it.
 FIXED_NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
 
-# Variables the action or a developer's shell might set that would change how
-# the module behaves. They are removed before each import.
-_PREFIXES = ("GITHUB_", "INPUT_", "RUNNER_")
-
-
-def _settings_vars():
-    """Every environment variable the module could read from a setting."""
-    import clap_clinic
-
-    names = set(clap_clinic.FILE_SETTINGS) | set(clap_clinic.INPUT_ONLY)
-    return {n.upper().replace("-", "_") for n in names} | {
-        "CONFIG_FILE", "SCAN_FILE", "SEEN_FILE", "LOOKBACK_DAYS",
-        "WATCH_REPOSITORY", "OSV_SCANNER",
-    }
+# Every other environment variable is removed before each import, so a
+# setting, endpoint override or GitHub variable in a developer's shell (or one
+# the module starts reading later) cannot change what a test sees.
+_KEEP = {"PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "SYSTEMROOT", "PYTHONPATH"}
+_KEEP_PREFIXES = ("LC_",)
 
 
 def fixture(name):
@@ -64,13 +55,10 @@ def load_clap_clinic(test, env=None, now=FIXED_NOW):
     patcher.start()
     test.addCleanup(patcher.stop)
 
-    # Set before the first import below so it cannot read a real config file.
-    os.environ["CONFIG_FILE"] = "none"
-    strip = _settings_vars()
     for name in list(os.environ):
-        if name in strip or name.startswith(_PREFIXES):
+        if name not in _KEEP and not name.startswith(_KEEP_PREFIXES):
             del os.environ[name]
-    os.environ["CONFIG_FILE"] = "none"
+    os.environ["CONFIG_FILE"] = "none"  # never read a real config file
     os.environ.update(env or {})
 
     import clap_clinic

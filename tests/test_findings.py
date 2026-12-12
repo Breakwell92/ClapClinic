@@ -1,8 +1,13 @@
 """Offline tests for load_findings() and the seen list."""
 import json
 import os
+import sys
 import unittest
 from datetime import timedelta
+
+# Lets this file run by its dotted name too (python3 -m unittest
+# tests.test_findings), not only through discover -s tests.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from helpers import FIXED_NOW, ClapClinicTestCase, fixture
 
@@ -48,6 +53,15 @@ class LoadFindingsTest(ClapClinicTestCase):
         self.assertEqual(f["severity"], "MALICIOUS")
         self.assertEqual(f["published"], "2022-01-15")
 
+    def test_malware_flagged_through_an_alias_is_kept(self):
+        findings = self.load("malware_alias.json")
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        self.assertEqual(f["id"], "GHSA-mal0-0000-0001")
+        self.assertEqual(f["aliases"], ["MAL-2022-0002"])
+        self.assertTrue(f["malicious"])
+        self.assertEqual(f["severity"], "MALICIOUS")
+
     def test_withdrawn_advisory_is_dropped(self):
         self.assertEqual(self.load("withdrawn.json"), [])
 
@@ -71,14 +85,14 @@ class LoadFindingsTest(ClapClinicTestCase):
         findings = self.load("image.json", label="image alpine:3.19")
         self.assertEqual(len(findings), 1)  # the 2021 advisory is too old
         f = findings[0]
-        self.assertEqual(f["key"], "CVE-2026-11111|openssl|image alpine:3.19")
+        self.assertEqual(f["key"], "ALPINE-CVE-2026-11111|openssl|image alpine:3.19")
         self.assertEqual(f["lockfile"], "image alpine:3.19")
         self.assertEqual(f["ecosystem"], "Alpine:v3.19")
         self.assertEqual(f["fixed_versions"], ["3.1.5-r0"])
         self.assertEqual(f["severity"], "CVSS 9.8")
 
     def test_image_seen_key_does_not_hide_the_same_issue_in_a_lockfile(self):
-        seen = {"CVE-2026-11111|openssl": FIXED_NOW.isoformat()}
+        seen = {"ALPINE-CVE-2026-11111|openssl": FIXED_NOW.isoformat()}
         self.assertEqual(len(self.load("image.json", seen, "image alpine:3.19")), 1)
 
     def test_missing_report_gives_no_findings(self):
