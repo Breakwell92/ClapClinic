@@ -265,7 +265,9 @@ class FailOnFindingsTest(BaselineTestCase):
         self.reload(FAIL_ON_FINDINGS="true", BASELINE="false")
         os.environ["GITHUB_OUTPUT"] = os.path.join(self.tmpdir, "github-output")
         out = io.StringIO()
-        with mock.patch.object(self.cc, "post_json", side_effect=RuntimeError("down")), \
+        blocked = mock.patch.object(
+            self.cc.urllib.request, "urlopen", side_effect=AssertionError("network used"))
+        with blocked, mock.patch.object(self.cc, "post_json", side_effect=RuntimeError("down")), \
                 contextlib.redirect_stdout(out):
             self.assertEqual(self.cc.main(), 1)
         errors = [l for l in out.getvalue().splitlines() if l.startswith("::error::")]
