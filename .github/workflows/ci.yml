@@ -77,11 +77,11 @@ jobs:
         run: |
           gen="$RUNNER_TEMP/installer"
           mkdir -p "$gen"
-          printf 'slack\nnone\nn\nn\nn\n' > "$gen/slack.txt"
-          printf ',\nnone\nn\nn\n' > "$gen/empty.txt"
-          printf '%s\n' google-sheets 1AbC-id 'Security log' none y y n n > "$gen/sheets.txt"
+          printf 'slack\nnone\nn\nn\nn\nn\n' > "$gen/slack.txt"
+          printf ',\nnone\nn\nn\nn\n' > "$gen/empty.txt"
+          printf '%s\n' google-sheets 1AbC-id 'Security log' none y y n n n > "$gen/sheets.txt"
           printf '%s\n' 'jira, email' "https://x.atlassian.net/a\"b: c'd" 'K"E: Y\Z' \
-            'smtp: "x" # not a comment' 'a"b:c@example.com' anthropic 'm"o: d\el' y n y n \
+            'smtp: "x" # not a comment' 'a"b:c@example.com' anthropic 'm"o: d\el' y n y n n \
             > "$gen/tricky.txt"
           for run in slack tricky empty sheets; do
             docker run --rm -i -v "$PWD:/src:ro" -v "$gen:/out" "$BASH32_IMAGE" \

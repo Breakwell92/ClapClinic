@@ -173,6 +173,10 @@ fi
 if confirm "Add a ready-made prompt for a coding agent to each notification?" "n"; then
   settings+=('"agent-prompt": true')
 fi
+if confirm "Also show advisories as alerts in the repo's Security tab (code scanning; private repos need GitHub Code Security)?" "n"; then
+  settings+=('"upload-sarif": true')
+  permissions+=("security-events: write")
+fi
 
 # ---- Write the files
 mkdir -p "$root/.github/workflows"

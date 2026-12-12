@@ -66,8 +66,8 @@ class InstallerTest(unittest.TestCase):
         return values
 
     def test_slack_only(self):
-        # channels, AI, fix PRs, agent prompt, set secrets now
-        workflow, config = self.run_installer(["slack", "none", "n", "n", "n"])
+        # channels, AI, fix PRs, agent prompt, Security tab, set secrets now
+        workflow, config = self.run_installer(["slack", "none", "n", "n", "n", "n"])
         self.assertEqual(config, {"lookback-days": 7, "notify": ["slack"]})
         self.assertIn("slack-webhook-url: ${{ secrets.SWAB_SLACK_WEBHOOK_URL }}", workflow)
         self.assertIn("permissions:\n  contents: read\n", workflow)
@@ -76,14 +76,14 @@ class InstallerTest(unittest.TestCase):
     def test_defaults_only(self):
         # Enter for every question but the last (setting secrets, default
         # yes, would call gh): slack is the default channel.
-        workflow, config = self.run_installer([""] * 4 + ["n"])
+        workflow, config = self.run_installer([""] * 5 + ["n"])
         self.assertEqual(config["notify"], ["slack"])
 
     def test_answers_with_quotes_and_colons_break_neither_file(self):
         t = TRICKY
         workflow, config = self.run_installer([
             "jira, email", t["jira-base-url"], t["jira-project-key"], t["smtp-host"],
-            t["email-to"], "anthropic", t["ai-model"], "y", "n", "y", "n",
+            t["email-to"], "anthropic", t["ai-model"], "y", "n", "y", "n", "n",
         ])
         self.assertEqual(config["notify"], ["jira", "email"])
         self.assertEqual(config["jira-project-key"], t["jira-project-key"])
@@ -102,7 +102,7 @@ class InstallerTest(unittest.TestCase):
     def test_no_channel_and_no_settings(self):
         # Every list the installer expands can be empty here: no channel, so
         # no inputs, settings or secrets. bash 3.2 aborted on that.
-        workflow, config = self.run_installer([",", "none", "n", "n"])
+        workflow, config = self.run_installer([",", "none", "n", "n", "n"])
         self.assertEqual(config, {"lookback-days": 7})
         self.assertNotIn("        with:\n          ", workflow.split("uses: ", 2)[-1])
 
@@ -110,7 +110,7 @@ class InstallerTest(unittest.TestCase):
         # An arrow key pressed while typing adds ESC [ D.
         workflow, config = self.run_installer(
             ["jira, email", "https://x\x1b[D", "KEY\x1b[D", "smtp\tx\x7f", "a@b", "none",
-             "n", "n", "n"])
+             "n", "n", "n", "n"])
         values = self.with_values(workflow)
         self.assertEqual(yaml_single_quoted(values["jira-base-url"]), "https://x[D")
         self.assertEqual(yaml_single_quoted(values["smtp-host"]), "smtpx")
@@ -121,21 +121,38 @@ class InstallerTest(unittest.TestCase):
         parent = tempfile.mkdtemp(prefix="git-swabbed-installer-")
         self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
         out = os.path.join(parent, 'we"ird $x `y`')
-        result = subprocess.run([BASH, RUNNER, INSTALLER, out], input="slack\nnone\nn\nn\nn\n",
+        result = subprocess.run([BASH, RUNNER, INSTALLER, out], input="slack\nnone\nn\nn\nn\nn\n",
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(os.path.exists(os.path.join(out, "repo", ".github", "git-swabbed.json")))
 
     def test_tab_inside_an_answer_is_escaped_in_json(self):
-        _, config = self.run_installer(["jira", "https://x", "A\tB", "none", "n", "n", "n"])
+        _, config = self.run_installer(["jira", "https://x", "A\tB", "none", "n", "n", "n", "n"])
         self.assertEqual(config["jira-project-key"], "A\tB")
 
     def test_answer_that_looks_like_an_echo_option_is_kept(self):
-        _, config = self.run_installer(["jira", "https://x", "-n", "none", "n", "n", "n"])
+        _, config = self.run_installer(["jira", "https://x", "-n", "none", "n", "n", "n", "n"])
         self.assertEqual(config["jira-project-key"], "-n")
 
+    def test_security_tab_adds_the_setting_and_its_permission(self):
+        # channels, AI, fix PRs, agent prompt, Security tab, set secrets now
+        workflow, config = self.run_installer(["slack", "none", "n", "n", "y", "n"])
+        self.assertIs(config["upload-sarif"], True)
+        self.assertIn("permissions:\n  contents: read\n  security-events: write\n", workflow)
+
+    def test_security_tab_with_fix_prs_keeps_every_permission(self):
+        workflow, config = self.run_installer(["slack", "none", "y", "n", "n", "y", "n"])
+        self.assertIs(config["upload-sarif"], True)
+        self.assertIn("permissions:\n  contents: write\n  pull-requests: write\n"
+                      "  security-events: write\n", workflow)
+
+    def test_security_tab_is_off_by_default(self):
+        workflow, config = self.run_installer(["slack", "none", "n", "n", "", "n"])
+        self.assertNotIn("upload-sarif", config)
+        self.assertNotIn("security-events", workflow)
+
     def test_github_issue_only_adds_the_issues_permission(self):
-        workflow, config = self.run_installer(["github-issue", "none", "n", "n", "n"])
+        workflow, config = self.run_installer(["github-issue", "none", "n", "n", "n", "n"])
         self.assertEqual(config["notify"], ["github-issue"])
         self.assertIn("  issues: write\n", workflow)
         # No inputs, so no with: block under the action step.
@@ -154,9 +171,9 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
     run_installer = InstallerTest.run_installer
 
     def test_google_sheets_settings_input_and_secret(self):
-        # channels, sheet ID, tab, AI, fix PRs, agent prompt, set secrets now
+        # channels, sheet ID, tab, AI, fix PRs, agent prompt, Security tab, set secrets now
         workflow, config = self.run_installer(
-            ["google-sheets", "1AbC-sheet_id", "Security log", "none", "n", "n", "n"])
+            ["google-sheets", "1AbC-sheet_id", "Security log", "none", "n", "n", "n", "n"])
         self.assertEqual(config, {
             "lookback-days": 7, "google-sheets-id": "1AbC-sheet_id",
             "google-sheets-tab": "Security log", "notify": ["google-sheets"],
@@ -167,34 +184,34 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
                       self.result.stdout)
 
     def test_google_sheets_tab_defaults_to_sheet1(self):
-        _, config = self.run_installer(["google-sheets", "id", "", "none", "n", "n", "n"])
+        _, config = self.run_installer(["google-sheets", "id", "", "none", "n", "n", "n", "n"])
         self.assertEqual(config["google-sheets-tab"], "Sheet1")
 
     def test_pr_permission_is_set_after_a_yes(self):
-        # channels, AI, fix PRs, allow Actions to open PRs, agent prompt, secrets
-        workflow, config = self.run_installer(["slack", "none", "y", "y", "n", "n"])
+        # channels, AI, fix PRs, allow Actions to open PRs, agent prompt, Security tab, secrets
+        workflow, config = self.run_installer(["slack", "none", "y", "y", "n", "n", "n"])
         self.assertIs(config["create-pr"], True)
         self.assertEqual(self.gh_calls, [REPO_VIEW_CALL, PR_PERMISSION_CALL])
         self.assertIn("Allowed GitHub Actions to create pull requests in octo/demo.",
                       self.result.stdout)
 
     def test_pr_permission_defaults_to_yes(self):
-        self.run_installer(["slack", "none", "y", "", "n", "n"])
+        self.run_installer(["slack", "none", "y", "", "n", "n", "n"])
         self.assertEqual(self.gh_calls, [REPO_VIEW_CALL, PR_PERMISSION_CALL])
 
     def test_question_names_the_repo_and_the_call_uses_it(self):
-        self.run_installer(["slack", "none", "y", "y", "n", "n"],
+        self.run_installer(["slack", "none", "y", "y", "n", "n", "n"],
                            env={"STUB_GH_REPO": "me/my-fork"})
         self.assertEqual(self.gh_calls[-1], PR_PERMISSION_CALL.replace("octo/demo", "me/my-fork"))
 
     def test_default_token_permissions_are_left_alone(self):
-        self.run_installer(["slack", "none", "y", "y", "n", "n"])
+        self.run_installer(["slack", "none", "y", "y", "n", "n", "n"])
         self.assertNotIn("default_workflow_permissions", "".join(self.gh_calls))
 
     def test_unknown_repo_skips_the_question(self):
         # gh repo view fails (no GitHub remote): no question, no change, a
         # pointer instead.
-        _, config = self.run_installer(["slack", "none", "y", "y", "n"],
+        _, config = self.run_installer(["slack", "none", "y", "y", "n", "n"],
                                        env={"STUB_GH_REPO_FAILS": "1"})
         self.assertEqual(self.gh_calls, [REPO_VIEW_CALL])
         self.assertIn("Could not tell which GitHub repo this is", self.result.stdout)
@@ -204,25 +221,25 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
     def test_fork_clone_without_a_default_skips_the_question(self):
         # origin = a fork, upstream = the org repo, no gh repo set-default:
         # gh would quietly pick upstream, so nothing is asked or changed.
-        _, config = self.run_installer(["slack", "none", "y", "y", "n"],
+        _, config = self.run_installer(["slack", "none", "y", "y", "n", "n"],
                                        env={"STUB_GIT_REMOTES": "origin upstream"})
         self.assertEqual(self.gh_calls, [])
         self.assertIn("several git remotes and no default set", self.result.stdout)
         self.assertIs(config["agent-prompt"], True)
 
     def test_fork_clone_with_a_default_is_asked(self):
-        self.run_installer(["slack", "none", "y", "y", "n", "n"],
+        self.run_installer(["slack", "none", "y", "y", "n", "n", "n"],
                            env={"STUB_GIT_REMOTES": "origin upstream",
                                 "STUB_GIT_GH_DEFAULT": "1"})
         self.assertEqual(self.gh_calls, [REPO_VIEW_CALL, PR_PERMISSION_CALL])
 
     def test_empty_repo_name_skips_the_question(self):
-        self.run_installer(["slack", "none", "y", "y", "n"], env={"STUB_GH_REPO": ""})
+        self.run_installer(["slack", "none", "y", "y", "n", "n"], env={"STUB_GH_REPO": ""})
         self.assertEqual(self.gh_calls, [REPO_VIEW_CALL])
         self.assertIn("Could not tell which GitHub repo this is", self.result.stdout)
 
     def test_pr_permission_is_not_set_after_a_no(self):
-        self.run_installer(["slack", "none", "y", "n", "n", "n"])
+        self.run_installer(["slack", "none", "y", "n", "n", "n", "n"])
         self.assertEqual(self.gh_calls, [REPO_VIEW_CALL])
         self.assertIn("Settings > Actions > General", self.result.stdout)
 
@@ -237,12 +254,12 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
 
     def test_no_permission_question_without_fix_prs(self):
         # Without fix PRs the next answer is the agent prompt, not the setting.
-        _, config = self.run_installer(["slack", "none", "n", "y", "n"])
+        _, config = self.run_installer(["slack", "none", "n", "y", "n", "n"])
         self.assertIs(config["agent-prompt"], True)
         self.assertEqual(self.gh_calls, [])
 
     def test_failed_permission_call_does_not_stop_the_installer(self):
-        _, config = self.run_installer(["slack", "none", "y", "y", "n", "n"],
+        _, config = self.run_installer(["slack", "none", "y", "y", "n", "n", "n"],
                                        env={"STUB_GH_API_FAILS": "1"})
         self.assertIs(config["create-pr"], True)
         self.assertEqual(self.gh_calls, [REPO_VIEW_CALL, PR_PERMISSION_CALL])

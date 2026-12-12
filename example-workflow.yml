@@ -14,6 +14,8 @@ permissions:
   # create and approve pull requests" in the repo's Actions settings:
   # contents: write
   # pull-requests: write
+  # For upload-sarif, add:
+  # security-events: write
 
 concurrency:
   group: git-swabbed
@@ -65,6 +67,11 @@ jobs:
           # create-pr: "true"
           # Also let the AI fix what a plain update cannot (claude-code only).
           # ai-fix: "true"
+
+          # Show every current advisory as an alert in the repo's Security tab
+          # (code scanning). Needs security-events: write above; private repos
+          # also need GitHub Code Security. Free on public repos.
+          # upload-sarif: "true"
 
           # Pick the channels, then fill in only the ones you picked.
           notify: slack,jira

@@ -69,6 +69,17 @@ inputs:
       baseline scan also finds a fresh advisory or malware, each run is a
       first run again and repeats the whole report.
     default: ""
+  upload-sarif:
+    description: >
+      Set to "true" to also upload every current advisory in the repo's
+      lockfiles to code scanning, so each shows as an alert in the repo's
+      Security tab and closes once a later scan no longer finds it. The job
+      needs "security-events: write" permission, and private repos need
+      GitHub Code Security (free on public repos); without them the run warns
+      and carries on. Container image advisories are not uploaded. Only for
+      the repo the workflow runs in. Runs with different scan-path values
+      keep separate sets of alerts.
+    default: ""
   osv-scanner-version:
     description: >-
       osv-scanner release tag to use (for example v2.7.1), or "latest". The
@@ -268,6 +279,9 @@ outputs:
   pr-url:
     description: URL of the fix pull request, if one was opened.
     value: ${{ steps.watch.outputs.pr-url }}
+  sarif-file:
+    description: With upload-sarif, the path of the SARIF file uploaded to code scanning.
+    value: ${{ steps.watch.outputs.sarif-file }}
 
 runs:
   using: composite
@@ -457,6 +471,7 @@ runs:
         NEW_DEPENDENCY_LOOKBACK: ${{ inputs.new-dependency-lookback }}
         BASELINE: ${{ inputs.baseline }}
         FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        UPLOAD_SARIF: ${{ inputs.upload-sarif }}
         SCAN_FILE: ${{ runner.temp }}/osv-results.json
         SEEN_FILE: .git-swabbed/seen.json
         AI_PROVIDER: ${{ inputs.ai-provider }}
@@ -469,6 +484,9 @@ runs:
         AI_FIX: ${{ inputs.ai-fix }}
         AI_FIX_ALLOWED_TOOLS: ${{ inputs.ai-fix-allowed-tools }}
         GH_TOKEN: ${{ inputs.github-token }}
+        # gh reads GH_TOKEN only for github.com; GitHub Enterprise Server
+        # needs this one.
+        GH_ENTERPRISE_TOKEN: ${{ inputs.github-token }}
         OSV_SCANNER: ${{ runner.temp }}/osv-scanner
         SCAN_PATH: ${{ inputs.scan-path }}
         NOTIFY: ${{ inputs.notify }}
