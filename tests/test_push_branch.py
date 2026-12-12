@@ -58,17 +58,20 @@ class PushBranchTest(ClapClinicTestCase):
     def test_sends_the_token_as_an_auth_header(self):
         argv, _, _ = self.push()
         self.assertIn(
-            ("http.https://github.com/.extraheader", f"AUTHORIZATION: basic {BASIC}"),
+            ("http.https://github.com/example/repo.git.extraheader", f"AUTHORIZATION: basic {BASIC}"),
             self.config(argv),
         )
 
     def test_stored_headers_and_helpers_are_cleared_first(self):
         pairs = self.config(self.push()[0])
-        ours = pairs.index(("http.https://github.com/.extraheader", f"AUTHORIZATION: basic {BASIC}"))
+        key = "http.https://github.com/example/repo.git.extraheader"
+        ours = pairs.index((key, f"AUTHORIZATION: basic {BASIC}"))
         cleared = pairs[:ours]
-        # The key actions/checkout writes, and the unscoped one, reset to empty.
+        # The key actions/checkout writes, the unscoped one and our own key
+        # are reset to empty before ours is set.
         self.assertIn(("http.https://github.com/.extraheader", ""), cleared)
         self.assertIn(("http.extraheader", ""), cleared)
+        self.assertIn((key, ""), cleared)
         self.assertIn(("credential.helper", ""), pairs)
 
     def test_token_is_never_in_the_url_or_printed(self):
@@ -95,7 +98,8 @@ class PushBranchTest(ClapClinicTestCase):
         argv, _, _ = self.push()
         self.assertEqual(argv[argv.index("push") + 1], "https://ghe.example.test/other-org/api.git")
         self.assertIn(
-            ("http.https://ghe.example.test/.extraheader", f"AUTHORIZATION: basic {BASIC}"),
+            ("http.https://ghe.example.test/other-org/api.git.extraheader",
+             f"AUTHORIZATION: basic {BASIC}"),
             self.config(argv),
         )
 
@@ -105,6 +109,34 @@ class PushBranchTest(ClapClinicTestCase):
             with self.assertRaisesRegex(RuntimeError, "github-token is empty"):
                 self.cc.push_branch("clap-clinic/fix-1")
         run.assert_not_called()
+
+
+class GitEnvironmentTest(ClapClinicTestCase):
+    env = {
+        "GH_TOKEN": TOKEN, "GITHUB_TOKEN": "gh-2", "AI_API_KEY": "ai-key",
+        "CLAUDE_CODE_OAUTH_TOKEN": "oauth", "SLACK_WEBHOOK_URL": "https://hooks.example.test/x",
+        "JIRA_API_TOKEN": "jira", "SMTP_PASSWORD": "smtp", "ACTIONS_RUNTIME_TOKEN": "rt",
+        "SCAN_PATH": "app",
+    }
+
+    def test_git_runs_without_the_secrets(self):
+        with mock.patch.object(self.cc.subprocess, "run") as run:
+            self.cc.git("diff", "--name-only")
+        child_env = run.call_args.kwargs["env"]
+        for name in ("GH_TOKEN", "GITHUB_TOKEN", "AI_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
+                     "SLACK_WEBHOOK_URL", "JIRA_API_TOKEN", "SMTP_PASSWORD",
+                     "ACTIONS_RUNTIME_TOKEN"):
+            self.assertNotIn(name, child_env)
+        self.assertEqual(child_env.get("PATH"), os.environ["PATH"])
+        self.assertEqual(child_env.get("SCAN_PATH"), "app")
+        # The caller's environment is untouched.
+        self.assertEqual(os.environ["GH_TOKEN"], TOKEN)
+
+    def test_push_still_sends_the_token_without_it_in_gits_environment(self):
+        with mock.patch.object(self.cc.subprocess, "run") as run:
+            self.cc.push_branch("b")
+        self.assertNotIn("GH_TOKEN", run.call_args.kwargs["env"])
+        self.assertTrue(any(BASIC in arg for arg in run.call_args.args[0]))
 
 
 if __name__ == "__main__":
