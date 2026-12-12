@@ -19,12 +19,19 @@ cat > "$out/bin/git" <<'STUB'
 [ "$1 $2" = "rev-parse --show-toplevel" ] && { printf '%s\n' "$STUB_REPO"; exit 0; }
 echo "stub git: unexpected $*" >&2; exit 1
 STUB
-# gh: records every call, one per line, in <output dir>/gh-calls. "api"
-# succeeds unless STUB_GH_API_FAILS is set; anything else (setting secrets is
-# declined in the answers) fails.
+# gh: records every call in <output dir>/gh-calls, one line per call with
+# each argument in [brackets], so argument boundaries show. "repo view"
+# prints $STUB_GH_REPO (default octo/demo) unless STUB_GH_REPO_FAILS is set;
+# "api" succeeds unless STUB_GH_API_FAILS is set; anything else (setting
+# secrets is declined in the answers) fails.
 cat > "$out/bin/gh" <<'STUB'
 #!/bin/sh
-printf '%s\n' "$*" >> "$STUB_GH_LOG"
+for arg in "$@"; do printf '[%s]' "$arg"; done >> "$STUB_GH_LOG"
+echo >> "$STUB_GH_LOG"
+if [ "$1 $2" = "repo view" ]; then
+  [ -z "${STUB_GH_REPO_FAILS:-}" ] || { echo "stub gh: no default repo" >&2; exit 1; }
+  echo "${STUB_GH_REPO:-octo/demo}"; exit 0
+fi
 [ "$1" = api ] && [ -z "${STUB_GH_API_FAILS:-}" ] && exit 0
 echo "stub gh: unexpected $*" >&2; exit 1
 STUB

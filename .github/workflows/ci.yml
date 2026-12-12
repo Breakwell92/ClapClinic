@@ -90,7 +90,7 @@ jobs:
             python3 -c 'import json, sys; print(json.load(open(sys.argv[1])))' \
               "$gen/$run/repo/.github/clap-clinic.json"
           done
-          grep -qx 'api -X PUT repos/{owner}/{repo}/actions/permissions/workflow -F can_approve_pull_request_reviews=true -f default_workflow_permissions=read' \
+          grep -qxF '[api][-X][PUT][repos/octo/demo/actions/permissions/workflow][-F][can_approve_pull_request_reviews=true]' \
             "$gen/sheets/gh-calls"
       - name: Install actionlint (checksum verified)
         run: |

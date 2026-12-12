@@ -78,9 +78,10 @@ requests, then:
   CLI, which is already signed in, so no tokens are typed into the installer
   or stored locally;
 - with fix pull requests, offers to turn on "Allow GitHub Actions to create
-  and approve pull requests" for the repo (Settings > Actions > General),
-  which needs admin access; it also sets the default workflow token to
-  read-only, since the generated workflow asks for the permissions it needs;
+  and approve pull requests" (Settings > Actions > General) for the repo
+  that `gh repo view` names, which needs admin access. Workflows in that repo
+  can then approve pull requests too. Nothing else changes: the repo's
+  default token permissions are left as they are;
 - tells you to commit, push and run the workflow once.
 
 It will not overwrite an existing setup unless run with `--force`.

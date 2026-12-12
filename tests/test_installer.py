@@ -96,8 +96,8 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(yaml_single_quoted(values["jira-base-url"]), t["jira-base-url"])
         self.assertEqual(yaml_single_quoted(values["smtp-host"]), t["smtp-host"])
         self.assertIn("permissions:\n  contents: write\n  pull-requests: write\n", workflow)
-        # The repo setting was declined, so gh was not called.
-        self.assertEqual(self.gh_calls, [])
+        # The repo setting was declined, so only the repo was looked up.
+        self.assertEqual(self.gh_calls, [REPO_VIEW_CALL])
 
     def test_no_channel_and_no_settings(self):
         # Every list the installer expands can be empty here: no channel, so
@@ -142,9 +142,10 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn("        with:\n          ", workflow.split("uses: ", 2)[-1])
 
 
+REPO_VIEW_CALL = "[repo][view][--json][nameWithOwner][-q][.nameWithOwner]"
 PR_PERMISSION_CALL = (
-    "api -X PUT repos/{owner}/{repo}/actions/permissions/workflow "
-    "-F can_approve_pull_request_reviews=true -f default_workflow_permissions=read"
+    "[api][-X][PUT][repos/octo/demo/actions/permissions/workflow]"
+    "[-F][can_approve_pull_request_reviews=true]"
 )
 
 
@@ -173,13 +174,46 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
         # channels, AI, fix PRs, allow Actions to open PRs, agent prompt, secrets
         workflow, config = self.run_installer(["slack", "none", "y", "y", "n", "n"])
         self.assertIs(config["create-pr"], True)
-        self.assertEqual(self.gh_calls, [PR_PERMISSION_CALL])
-        self.assertIn("Allowed GitHub Actions to create pull requests.", self.result.stdout)
+        self.assertEqual(self.gh_calls, [REPO_VIEW_CALL, PR_PERMISSION_CALL])
+        self.assertIn("Allowed GitHub Actions to create pull requests in octo/demo.",
+                      self.result.stdout)
+
+    def test_pr_permission_defaults_to_yes(self):
+        self.run_installer(["slack", "none", "y", "", "n", "n"])
+        self.assertEqual(self.gh_calls, [REPO_VIEW_CALL, PR_PERMISSION_CALL])
+
+    def test_question_names_the_repo_and_the_call_uses_it(self):
+        self.run_installer(["slack", "none", "y", "y", "n", "n"],
+                           env={"STUB_GH_REPO": "me/my-fork"})
+        self.assertEqual(self.gh_calls[-1], PR_PERMISSION_CALL.replace("octo/demo", "me/my-fork"))
+
+    def test_default_token_permissions_are_left_alone(self):
+        self.run_installer(["slack", "none", "y", "y", "n", "n"])
+        self.assertNotIn("default_workflow_permissions", "".join(self.gh_calls))
+
+    def test_unknown_repo_skips_the_question(self):
+        # gh cannot tell which repo this is (several remotes, none set as
+        # default): no question, no change, a pointer instead.
+        _, config = self.run_installer(["slack", "none", "y", "y", "n"],
+                                       env={"STUB_GH_REPO_FAILS": "1"})
+        self.assertEqual(self.gh_calls, [REPO_VIEW_CALL])
+        self.assertIn("Could not tell which GitHub repo this is", self.result.stdout)
+        # The "y" meant for the setting went to the agent prompt question.
+        self.assertIs(config["agent-prompt"], True)
 
     def test_pr_permission_is_not_set_after_a_no(self):
         self.run_installer(["slack", "none", "y", "n", "n", "n"])
-        self.assertEqual(self.gh_calls, [])
+        self.assertEqual(self.gh_calls, [REPO_VIEW_CALL])
         self.assertIn("Settings > Actions > General", self.result.stdout)
+
+    def test_empty_sheet_id_stops_the_installer(self):
+        out = tempfile.mkdtemp(prefix="clap-clinic-installer-")
+        self.addCleanup(shutil.rmtree, out, ignore_errors=True)
+        result = subprocess.run([BASH, RUNNER, INSTALLER, out],
+                                input="google-sheets\n\nSheet1\nnone\nn\nn\nn\n",
+                                capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Google Sheets needs the sheet ID", result.stderr)
 
     def test_no_permission_question_without_fix_prs(self):
         # Without fix PRs the next answer is the agent prompt, not the setting.
@@ -191,8 +225,8 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
         _, config = self.run_installer(["slack", "none", "y", "y", "n", "n"],
                                        env={"STUB_GH_API_FAILS": "1"})
         self.assertIs(config["create-pr"], True)
-        self.assertEqual(self.gh_calls, [PR_PERMISSION_CALL])
-        self.assertIn("Could not change the setting", self.result.stderr)
+        self.assertEqual(self.gh_calls, [REPO_VIEW_CALL, PR_PERMISSION_CALL])
+        self.assertIn("Could not change it", self.result.stderr)
 
 
 if __name__ == "__main__":

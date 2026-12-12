@@ -96,7 +96,9 @@ for channel in ${chosen[@]+"${chosen[@]}"}; do
       permissions+=("issues: write")
       ;;
     google-sheets)
-      settings+=("\"google-sheets-id\": $(json_str "$(ask "Google Sheet ID (from its URL)")")")
+      sheet_id=$(ask "Google Sheet ID (the part of its URL between /d/ and /edit)")
+      [ -n "$sheet_id" ] || die "Google Sheets needs the sheet ID."
+      settings+=("\"google-sheets-id\": $(json_str "$sheet_id")")
       settings+=("\"google-sheets-tab\": $(json_str "$(ask "Sheet tab name" "Sheet1")")")
       inputs+=('google-service-account-json: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}')
       secrets+=("GOOGLE_SERVICE_ACCOUNT_JSON")
@@ -136,17 +138,24 @@ if confirm "Open pull requests that update affected npm and Composer dependencie
   settings+=('"create-pr": true')
   permissions=("contents: write" "pull-requests: write" ${permissions[@]+"${permissions[@]:1}"})
   # The workflow token can only open pull requests once the repo allows it.
-  if confirm "Allow GitHub Actions to create pull requests in this repo now (Settings > Actions > General)?" "y"; then
-    if gh api -X PUT "repos/{owner}/{repo}/actions/permissions/workflow" \
-      -F can_approve_pull_request_reviews=true -f default_workflow_permissions=read >/dev/null; then
-      echo "Allowed GitHub Actions to create pull requests."
+  # Name the repo explicitly: in a fork clone gh api's {owner}/{repo} can
+  # resolve to the upstream repo, while gh repo view refuses when unsure.
+  setting='"Allow GitHub Actions to create and approve pull requests" (Settings > Actions > General)'
+  if ! repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) || [ -z "$repo" ]; then
+    echo "Could not tell which GitHub repo this is (try: gh repo set-default). Fix pull requests" \
+      "need $setting."
+  elif confirm "Turn on $setting for $repo now? Workflows there will then be able to approve pull requests too" "y"; then
+    # Only this setting changes: the repo's default token permissions are
+    # left as they are, so other workflows are not affected.
+    if gh api -X PUT "repos/$repo/actions/permissions/workflow" \
+      -F can_approve_pull_request_reviews=true >/dev/null; then
+      echo "Allowed GitHub Actions to create pull requests in $repo."
     else
-      echo "Could not change the setting (it needs admin access). Turn on \"Allow GitHub" \
-        "Actions to create and approve pull requests\" in Settings > Actions > General." >&2
+      echo "Could not change it (it needs repo admin access, and an organisation policy can" \
+        "block it). Turn on $setting by hand." >&2
     fi
   else
-    echo "Fix pull requests need \"Allow GitHub Actions to create and approve pull" \
-      "requests\" in Settings > Actions > General."
+    echo "Fix pull requests need $setting."
   fi
 fi
 if confirm "Add a ready-made prompt for a coding agent to each notification?" "n"; then
