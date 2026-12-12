@@ -270,7 +270,10 @@ runs:
         fi
         name="osv-scanner_${os}_${arch}"
         dir="$RUNNER_TEMP/osv-scanner-download"
-        rm -rf "$dir"
+        # A failed check leaves nothing behind, not even a binary from an
+        # earlier run, for a later step to pick up.
+        trap 'rm -rf "$dir"' EXIT
+        rm -rf "$dir" "$RUNNER_TEMP/osv-scanner"
         mkdir -p "$dir"
         curl -fsSL --retry 3 -o "$dir/$name" "$base/$name"
         curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "$base/osv-scanner_SHA256SUMS"
@@ -291,7 +294,6 @@ runs:
         fi
         mv "$dir/$name" "$RUNNER_TEMP/osv-scanner"
         chmod +x "$RUNNER_TEMP/osv-scanner"
-        rm -rf "$dir"
         echo "Installed osv-scanner $OSV_VERSION ($name, sha256 $actual)"
 
     - name: Match known advisories against this repo's lockfiles

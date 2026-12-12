@@ -14,6 +14,7 @@ import unittest
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ACTION = os.path.join(REPO_ROOT, "action.yml")
 BINARY = "osv-scanner_linux_amd64"
+BASH = shutil.which("bash")
 
 FAKE_CURL = """#!/bin/sh
 # Writes the file named by the URL's last part, from $FAKE_RELEASE, to -o.
@@ -75,15 +76,15 @@ class InstallStepTest(unittest.TestCase):
         with open(os.path.join(self.release, "osv-scanner_SHA256SUMS"), "w") as f:
             f.write(sums)
 
-    def install(self, version="v2.7.1"):
+    def install(self, version="v2.7.1", path=None):
         env = {
-            "PATH": self.path, "HOME": self.tmp, "OSV_VERSION": version,
+            "PATH": path or self.path, "HOME": self.tmp, "OSV_VERSION": version,
             "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64", "RUNNER_TEMP": self.runner_temp,
             "FAKE_RELEASE": self.release,
         }
         # GitHub runs `shell: bash` steps as bash -e -o pipefail.
         return subprocess.run(
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c",
+            [BASH, "--noprofile", "--norc", "-eo", "pipefail", "-c",
              step_script("Install osv-scanner")],
             env=env, capture_output=True, text=True,
         )
@@ -114,6 +115,35 @@ class InstallStepTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("::error::osv-scanner checksum mismatch", result.stdout)
         self.assertFalse(os.path.exists(self.installed))
+        # The rejected download is not left behind either.
+        self.assertEqual(os.listdir(self.runner_temp), [])
+
+    def test_failed_check_removes_a_binary_from_an_earlier_run(self):
+        with open(self.installed, "w") as f:
+            f.write("old binary")
+        self.publish(sums=f"{sha256(b'the real binary')}  {BINARY}\n")
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertFalse(os.path.exists(self.installed))
+
+    def test_shasum_is_used_where_sha256sum_is_missing(self):
+        # macOS runners have shasum but may lack sha256sum. Run with a PATH
+        # holding only the tools the script needs, without sha256sum.
+        tools = ["awk", "mkdir", "rm", "mv", "chmod", "cp", "basename", "shasum", "perl"]
+        found = {t: shutil.which(t) for t in tools}
+        if not found["shasum"]:
+            self.skipTest("shasum is not installed")
+        only = os.path.join(self.tmp, "only")
+        os.makedirs(only)
+        for tool, where in found.items():
+            if where:
+                os.symlink(where, os.path.join(only, tool))
+        os.symlink(os.path.join(self.tmp, "bin", "curl"), os.path.join(only, "curl"))
+        self.publish()
+        result = self.install(path=only)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(os.path.exists(self.installed))
+        self.publish(sums=f"{sha256(b'the real binary')}  {BINARY}\n")
+        self.assertNotEqual(self.install(path=only).returncode, 0)
 
     def test_binary_missing_from_the_checksums_fails(self):
         self.publish(sums=f"{'0' * 64}  osv-scanner_darwin_arm64\n")
