@@ -99,7 +99,7 @@ can edit it can redirect a token.
 
 | Group | Settings |
 | --- | --- |
-| Scanning | `lookback-days`, `scan-path`, `images`, `exploit-signals`, `fail-on-findings`, `osv-scanner-version` |
+| Scanning | `lookback-days`, `new-dependency-check`, `new-dependency-lookback`, `scan-path`, `images`, `exploit-signals`, `fail-on-findings`, `osv-scanner-version` |
 | AI | `ai-provider`, `ai-model`, `ai-api-key`, `ai-base-url`, `claude-code-oauth-token`, `ai-code-context` |
 | Fixes | `create-pr`, `ai-fix`, `ai-fix-allowed-tools`, `github-token` |
 | Notifications | `notify`, `agent-prompt`, then per channel: `slack-*`, `jira-*`, `smtp-*` and `email-*`, `issue-*`, `webhook-*`, `google-*` |

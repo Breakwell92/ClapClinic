@@ -24,6 +24,18 @@ inputs:
   lookback-days:
     description: How many days back to look for newly published advisories. Default 7.
     default: ""
+  new-dependency-check:
+    description: >
+      Reports advisories of any age for packages and versions that are new
+      since the last run, so a vulnerable package added today is flagged even
+      if its advisory is years old. Nothing counts as new on the first run.
+      On unless set to "false".
+    default: ""
+  new-dependency-lookback:
+    description: >
+      How far back the new-dependency check looks: "all" (the default) or a
+      number of days. A new package always gets at least lookback-days.
+    default: ""
   images:
     description: >
       Container images to scan as well, comma separated, for example
@@ -281,6 +293,8 @@ runs:
         IMAGES: ${{ inputs.images }}
         EXPLOIT_SIGNALS: ${{ inputs.exploit-signals }}
         LOOKBACK_DAYS: ${{ inputs.lookback-days }}
+        NEW_DEPENDENCY_CHECK: ${{ inputs.new-dependency-check }}
+        NEW_DEPENDENCY_LOOKBACK: ${{ inputs.new-dependency-lookback }}
         FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         SCAN_FILE: ${{ runner.temp }}/osv-results.json
         SEEN_FILE: .clap-clinic/seen.json
