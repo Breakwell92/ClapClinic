@@ -22,6 +22,9 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
+# The Claude Code release the agent route installs. Pinned so runs are repeatable.
+CLAUDE_CODE_VERSION = "2.1.346"
+
 
 def env(name, default=""):
     return (os.environ.get(name) or default).strip()
@@ -624,7 +627,8 @@ def run_claude(instruction, piped, allowed_tools):
     if not shutil.which("claude"):
         print("Installing Claude Code...")
         installed = subprocess.run(
-            ["npm", "install", "-g", "@anthropic-ai/claude-code"], capture_output=True, text=True
+            ["npm", "install", "-g", f"@anthropic-ai/claude-code@{CLAUDE_CODE_VERSION}"],
+            capture_output=True, text=True,
         )
         if installed.returncode:
             raise RuntimeError(f"could not install Claude Code: {installed.stderr.strip()[-300:]}")
