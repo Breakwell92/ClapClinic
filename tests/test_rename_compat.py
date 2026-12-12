@@ -86,14 +86,15 @@ def action_step(name):
 
 
 class OldCacheMigrationTest(unittest.TestCase):
-    def test_steps_restore_the_old_cache_only_when_there_is_no_new_list(self):
+    def test_steps_restore_the_older_caches_only_when_there_is_no_list(self):
         new = action_step("Restore list of advisories already reported")
         old = action_step("Restore the list saved under the old name")
         move = action_step("Move the old list to the new name")
+        by_name = action_step("Restore the list saved under the repository's name")
         self.assertIn("path: .git-swabbed\n", new)
-        self.assertIn("key: git-swabbed-seen-${{ inputs.repository }}/${{ github.run_id }}\n", new)
-        self.assertIn("restore-keys: git-swabbed-seen-${{ inputs.repository }}/\n", new)
-        for step in (old, move):
+        self.assertIn("key: ${{ steps.repo.outputs.key }}${{ github.run_id }}\n", new)
+        self.assertIn("restore-keys: ${{ steps.repo.outputs.key }}\n", new)
+        for step in (by_name, old, move):
             self.assertIn("if: hashFiles('.git-swabbed/**') == ''\n", step)
         # restore only: saving is left to the first step, under the new name
         self.assertRegex(old, r"uses: actions/cache/restore@[0-9a-f]{40} # v")
@@ -101,7 +102,9 @@ class OldCacheMigrationTest(unittest.TestCase):
         self.assertIn("restore-keys: clap-clinic-seen-${{ inputs.repository }}-\n", old)
         with open(os.path.join(ROOT, "action.yml")) as f:
             text = f.read()
-        self.assertLess(text.index(new), text.index(old))
+        self.assertLess(text.index(action_step("Find the repository's ID")), text.index(new))
+        self.assertLess(text.index(new), text.index(by_name))
+        self.assertLess(text.index(by_name), text.index(old))
         self.assertLess(text.index(old), text.index(move))
         self.assertLess(text.index(move), text.index("    - name: Install osv-scanner"))
 

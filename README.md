@@ -222,7 +222,11 @@ that matter as inputs in the central workflow.
   in the Actions cache, which is only saved when the job succeeds. So an
   occasional repeat alert is expected: after a failed delivery, and when
   the cache is evicted after 7 days without a run, which also makes the next
-  run a first run that reports everything again.
+  run a first run that reports everything again. Renaming the repo or moving
+  it to another owner keeps the list: it is cached under the repo's numeric
+  ID. (An org workflow looks the ID up with its `github-token`; if it cannot,
+  it warns and caches the list under the name instead.) A list cached under
+  the name before v1.1.3 is picked up on the first run.
 - **`fail-on-findings`** fails the job whenever something is reported, so
   nothing is cached and the same alert repeats on every run: a recent
   advisory until it is older than `lookback-days`, and an old advisory in a

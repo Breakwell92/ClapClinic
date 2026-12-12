@@ -272,21 +272,59 @@ outputs:
 runs:
   using: composite
   steps:
+    # The list of reported advisories is cached under the repository's
+    # numeric ID, which stays the same when the repo is renamed or moved to
+    # another owner. The workflow's own repo has its ID in the context; an
+    # org workflow looks up the repo it was given, with its github-token.
+    # If that fails, the list is cached under the name, as before v1.1.3.
+    - name: Find the repository's ID
+      id: repo
+      shell: bash
+      env:
+        REPO: ${{ inputs.repository }}
+        THIS_REPO: ${{ github.repository }}
+        THIS_REPO_ID: ${{ github.repository_id }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+        if [ "$(lower "$REPO")" = "$(lower "$THIS_REPO")" ]; then
+          id=$THIS_REPO_ID
+        else
+          id=$(gh api "repos/$REPO" --jq .id 2>/dev/null) || id=""
+        fi
+        if printf '%s' "$id" | grep -Eq '^[0-9]+$'; then
+          echo "key=git-swabbed-repo-$id/" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::Could not look up the ID of $REPO, so its list of reported advisories is cached under its name, and starts again if the repo is renamed."
+          echo "key=git-swabbed-seen-$REPO/" >> "$GITHUB_OUTPUT"
+        fi
+
     # Remembers which advisories were already reported, so a multi-day lookback on
     # a daily schedule does not notify twice for the same advisory.
     - name: Restore list of advisories already reported
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .git-swabbed
-        # The / after the repository ends the prefix: with a - instead,
-        # org/app would also match org/app-web's list.
+        # The key ends in / so that one repo's prefix cannot match another's
+        # (org/app and org/app-web, or IDs 12 and 123).
+        key: ${{ steps.repo.outputs.key }}${{ github.run_id }}
+        restore-keys: ${{ steps.repo.outputs.key }}
+
+    # Before v1.1.3 the list was cached under the repository's name. When
+    # there is no list under the ID yet, restore that one; the step above
+    # saves it under the ID at the end of the job.
+    - name: Restore the list saved under the repository's name
+      if: hashFiles('.git-swabbed/**') == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .git-swabbed
         key: git-swabbed-seen-${{ inputs.repository }}/${{ github.run_id }}
         restore-keys: git-swabbed-seen-${{ inputs.repository }}/
 
     # Before the rename from Clap Clinic the list was cached as .clap-clinic.
-    # When there is no list under the new name yet, restore the old one and
-    # move it, so nothing is reported twice. The cache step above saves it
-    # under the new name at the end of the job.
+    # When there is no list under the ID or the new name yet, restore the old
+    # one and move it, so nothing is reported twice. The cache step above
+    # saves it under the ID at the end of the job.
     # Old keys had no end marker after the repository, so in an org workflow
     # this can pick up the list of a repo whose name starts with this one's
     # (org/app-web for org/app). It runs once, and the worst case is the same
