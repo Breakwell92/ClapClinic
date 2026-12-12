@@ -68,6 +68,7 @@ jobs:
           # it is never written to disk, put in a URL or printed. The empty
           # entry first drops any helper configured outside this repo.
           git config credential.helper ""
+          # shellcheck disable=SC2016 # $PAT is expanded when git runs the helper
           git config --add credential.helper '!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$PAT"; }; f'
           git remote add origin "$EXTENSION_REPO_URL"
           # Start from the extension repo's main, or from nothing if it is empty.

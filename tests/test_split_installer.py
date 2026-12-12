@@ -162,7 +162,7 @@ class CopyStepTest(unittest.TestCase):
 
     def test_git_gets_the_token_from_the_environment_only(self):
         script = step_script("Copy installer/ to gh-git-swabbed")
-        setup = script.split("git remote add", 1)[0].replace("git init -q -b main", "git init -q -b main")
+        setup = script.split("git remote add", 1)[0]
         with tempfile.TemporaryDirectory() as tmp:
             env = {"PATH": os.environ["PATH"], "HOME": tmp, "GIT_CONFIG_NOSYSTEM": "1",
                    "PAT": "token-from-env", "RUNNER_TEMP": tmp, "GITHUB_WORKSPACE": tmp,
