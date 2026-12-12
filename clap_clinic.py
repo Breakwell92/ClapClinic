@@ -694,7 +694,7 @@ def fit(body, limit):
     note = "\n\n... truncated." + (f" Full list: {RUN_URL}" if RUN_URL else "")
     room = max(limit - len(note), 0)
     cut = body.rfind("\n", 0, room + 1)
-    if cut <= 0:  # no line break to cut at: cut mid-line
+    if cut < room // 2:  # no line break in the second half: cut mid-line
         cut = room
     return (body[:cut].rstrip() + note)[:limit]
 
@@ -768,12 +768,14 @@ def notify_github_issue(title, body, ctx):
     # The mention is kept whole after any cut: it is what triggers a bot.
     suffix = f"\n\n{env('ISSUE_MENTION')}" if env("ISSUE_MENTION") else ""
     body = fit(body, GITHUB_ISSUE_LIMIT - len(suffix)) + suffix
-    cmd = ["gh", "issue", "create", "--title", title, "--body", body]
+    # The body goes on stdin: as an argument it could pass Linux's 128 KiB
+    # limit for one argument (65,000 characters of 3-byte text).
+    cmd = ["gh", "issue", "create", "--title", title, "--body-file", "-"]
     for label in csv("ISSUE_LABELS"):
         cmd += ["--label", label]
     for assignee in csv("ISSUE_ASSIGNEES"):
         cmd += ["--assignee", assignee]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, input=body, capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError((result.stderr or result.stdout).strip()[-400:])
     print(f"  created {result.stdout.strip()}")
@@ -1180,6 +1182,23 @@ def create_fix_pr(findings, triage):
 
 # -------------------------------------------------------------------- main --
 
+def notification_body(findings, triage, pr_url, prompt_text):
+    """The message every channel sends. The fix PR link comes first, because
+    fit() cuts long messages from the end and it must survive the cut."""
+    parts = []
+    if pr_url:
+        parts.append(f"Fix pull request: {pr_url}")
+    if triage:
+        parts.append(triage.strip())
+        parts.append("Matched advisories:")
+    parts.append(plain_summary(findings))
+    if RUN_URL:
+        parts.append(f"Workflow run: {RUN_URL}")
+    if prompt_text:
+        parts.append(prompt_text)
+    return "\n\n".join(parts)
+
+
 def agent_prompt(findings):
     """A ready-made prompt someone can paste into their own coding agent
     (Claude Code, Cursor, Copilot and so on) to investigate the findings in a
@@ -1297,12 +1316,6 @@ def main():
     except Exception as e:  # never let an AI outage swallow a security alert
         print(f"::warning::AI triage failed, sending the plain list instead: {e}")
 
-    parts = []
-    if triage:
-        parts.append(triage.strip())
-        parts.append("Matched advisories:")
-    parts.append(plain_summary(findings))
-
     pr_url = None
     if env("CREATE_PR").lower() == "true":
         try:
@@ -1313,14 +1326,8 @@ def main():
     for f in findings:
         f.setdefault("status", "needs manual fix" if wanted_pr else "reported")
     set_output("pr-url", pr_url or "")
-    if pr_url:
-        parts.append(f"Fix pull request: {pr_url}")
-    if RUN_URL:
-        parts.append(f"Workflow run: {RUN_URL}")
     prompt_text = agent_prompt(findings) if env("AGENT_PROMPT").lower() == "true" else ""
-    if prompt_text:
-        parts.append(prompt_text)
-    body = "\n\n".join(parts)
+    body = notification_body(findings, triage, pr_url, prompt_text)
 
     print(f"{title}\n\n{body}\n")
     if env("GITHUB_STEP_SUMMARY"):

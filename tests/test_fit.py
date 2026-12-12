@@ -69,6 +69,15 @@ class FitTest(ClapClinicTestCase):
         self.assertTrue(result.startswith("y" * 100))
         self.assertTrue(result.endswith(NOTE))
 
+    def test_early_line_break_does_not_throw_away_the_rest(self):
+        # The only line break is near the start; cutting there would keep
+        # almost nothing, so cut mid-line instead.
+        body = "Header\n" + "y" * 10_000
+        result = self.cc.fit(body, 1000)
+        self.assertEqual(len(result), 1000)
+        self.assertTrue(result.startswith("Header\nyyy"))
+        self.assertTrue(result.endswith(NOTE))
+
     def test_limit_smaller_than_the_note_still_fits(self):
         self.assertLessEqual(len(self.cc.fit(long_body(), 10)), 10)
 
@@ -96,7 +105,7 @@ class NotifierSizeTest(ClapClinicTestCase):
         self.issue_cmds = []
 
         def fake_run(cmd, **kwargs):
-            self.issue_cmds.append(cmd)
+            self.issue_cmds.append((cmd, kwargs.get("input")))
             return subprocess.CompletedProcess(cmd, 0, stdout="https://github.com/example/repo/issues/7\n", stderr="")
 
         patcher = mock.patch.object(self.cc.subprocess, "run", side_effect=fake_run)
@@ -113,8 +122,10 @@ class NotifierSizeTest(ClapClinicTestCase):
 
     def issue_body(self, body):
         self.cc.notify_github_issue("Clap Clinic: 500 new advisories", body, {})
-        cmd = self.issue_cmds[-1]
-        return cmd[cmd.index("--body") + 1]
+        cmd, stdin = self.issue_cmds[-1]
+        self.assertEqual(cmd[cmd.index("--body-file") + 1], "-")
+        self.assertNotIn("--body", cmd)
+        return stdin
 
     def test_large_body_fits_each_channel_and_ends_with_the_run_link(self):
         body = long_body()
@@ -126,12 +137,17 @@ class NotifierSizeTest(ClapClinicTestCase):
             with self.subTest(channel=name):
                 sent = send(body)
                 self.assertLessEqual(len(sent), limit)
+                # Cut close to the limit, not far short of it.
+                self.assertGreater(len(sent), limit - 200)
                 self.assertTrue(sent.endswith(NOTE), sent[-120:])
 
     def test_slack_prefix_counts_towards_the_limit(self):
-        text = self.slack_text(long_body())
-        self.assertTrue(text.startswith("<!here> *Clap Clinic: 500 new advisories*\n\n- finding 000000"))
-        self.assertLessEqual(len(text), 39_000)
+        # No line breaks in the body, so the cut is exact and leaves no slack
+        # for a prefix that was not counted.
+        text = self.slack_text("z" * 100_000)
+        self.assertTrue(text.startswith("<!here> *Clap Clinic: 500 new advisories*\n\nzzz"))
+        self.assertEqual(len(text), 39_000)
+        self.assertTrue(text.endswith(NOTE))
 
     def test_short_body_is_sent_unchanged(self):
         body = "1 new advisory\n- left-pad: Fresh advisory"
@@ -157,6 +173,42 @@ class NotifierSizeTest(ClapClinicTestCase):
     def test_short_issue_body_keeps_its_mention(self):
         os.environ["ISSUE_MENTION"] = "@copilot"
         self.assertEqual(self.issue_body("short"), "short\n\n@copilot")
+
+
+class NotificationBodyTest(ClapClinicTestCase):
+    env = RUN_ENV
+
+    def finding(self, n):
+        return {
+            "id": f"GHSA-test-{n:04d}-0001", "package": f"pkg-{n}", "ecosystem": "npm",
+            "installed_version": "1.0.0", "fixed_versions": ["1.0.1"], "severity": "HIGH",
+            "lockfile": "package-lock.json", "summary": "x" * 200, "published": "2026-12-09",
+            "url": f"https://osv.dev/vulnerability/GHSA-test-{n:04d}-0001",
+        }
+
+    def test_fix_pr_link_survives_truncation(self):
+        findings = [self.finding(n) for n in range(1000)]
+        pr = "https://github.com/example/repo/pull/9"
+        body = self.cc.notification_body(findings, "Triage notes", pr, "Agent prompt " * 500)
+        self.assertGreater(len(body), 100_000)
+        for limit in (self.cc.SLACK_LIMIT, self.cc.JIRA_LIMIT, self.cc.GITHUB_ISSUE_LIMIT):
+            with self.subTest(limit=limit):
+                sent = self.cc.fit(body, limit)
+                self.assertIn(f"Fix pull request: {pr}", sent)
+                self.assertTrue(sent.endswith(NOTE))
+
+    def test_parts_and_their_order(self):
+        body = self.cc.notification_body([self.finding(1)], " Triage ", "PR-URL", "PROMPT")
+        parts = body.split("\n\n")
+        self.assertEqual(parts[0], "Fix pull request: PR-URL")
+        self.assertEqual(parts[1:3], ["Triage", "Matched advisories:"])
+        self.assertIn("pkg-1", parts[3])
+        self.assertEqual(parts[4:], [f"Workflow run: {RUN_URL}", "PROMPT"])
+
+    def test_optional_parts_are_left_out(self):
+        self.cc.RUN_URL = ""
+        body = self.cc.notification_body([self.finding(1)], None, None, "")
+        self.assertEqual(body, self.cc.plain_summary([self.finding(1)]))
 
 
 if __name__ == "__main__":
