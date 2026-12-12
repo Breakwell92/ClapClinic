@@ -6,7 +6,7 @@
 #   tests/run_installer.sh <installer> <empty output dir> < answers
 #
 # Writes <output dir>/repo/.github/workflows/git-swabbed.yml and
-# <output dir>/repo/.github/git-swabbed.json.
+# <output dir>/repo/.github/git-swabbed.yml.
 set -euo pipefail
 installer=$1
 out=$2

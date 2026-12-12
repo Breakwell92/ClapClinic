@@ -33,8 +33,8 @@ jobs:
 
       - uses: Breakwell92/GitSwabbed@v1
         with:
-          # Non-sensitive settings can instead live in .github/git-swabbed.json
-          # in the repo (see example-config.json). Anything set here wins.
+          # Non-sensitive settings can instead live in .github/git-swabbed.yml
+          # in the repo (see example-config.yml). Anything set here wins.
           # Days back to look for new advisories (default 7):
           # lookback-days: "7"
           # Also scan container images (pulled with Docker):

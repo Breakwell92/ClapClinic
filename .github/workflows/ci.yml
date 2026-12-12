@@ -87,8 +87,9 @@ jobs:
             docker run --rm -i -v "$PWD:/src:ro" -v "$gen:/out" "$BASH32_IMAGE" \
               bash /src/tests/run_installer.sh /src/installer/gh-git-swabbed "/out/$run" \
               < "$gen/$run.txt"
-            python3 -c 'import json, sys; print(json.load(open(sys.argv[1])))' \
-              "$gen/$run/repo/.github/git-swabbed.json"
+            # The action's own loader must read the config file cleanly.
+            CONFIG_FILE="$gen/$run/repo/.github/git-swabbed.yml" python3 -c \
+              'import sys, git_swabbed as g; print(g.CONFIG_ERRORS or "config ok"); sys.exit(bool(g.CONFIG_ERRORS))'
           done
           grep -qxF '[api][-X][PUT][repos/octo/demo/actions/permissions/workflow][-F][can_approve_pull_request_reviews=true]' \
             "$gen/sheets/gh-calls"

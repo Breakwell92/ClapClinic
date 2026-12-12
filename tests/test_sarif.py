@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import load_git_swabbed
+from helpers import load_git_swabbed, write_config
 
 OLD = "GHSA-old0-2022-0001"    # HIGH, published 2022: outside any lookback
 FRESH = "GHSA-fres-2026-0001"  # only a CVSS score
@@ -473,9 +473,7 @@ class SettingTest(unittest.TestCase):
         # The action passes an input left out as its default, which then
         # beats the file unless it is empty.
         load_git_swabbed(self)  # for self.tmpdir
-        path = os.path.join(self.tmpdir, "c.json")
-        with open(path, "w") as f:
-            json.dump({"upload-sarif": True}, f)
+        path = write_config(os.path.join(self.tmpdir, "c.yml"), {"security-tab": {"upload-sarif": True}})
         cc = load_git_swabbed(self, {"UPLOAD_SARIF": input_defaults()["upload-sarif"].strip('"'),
                                      "CONFIG_FILE": path})
         self.assertEqual(cc.env("UPLOAD_SARIF"), "true")

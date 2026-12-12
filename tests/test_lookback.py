@@ -11,7 +11,7 @@ from datetime import timedelta
 # tests.test_lookback), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import FIXED_NOW, load_git_swabbed
+from helpers import FIXED_NOW, load_git_swabbed, write_config
 
 
 def write_report(path, days_old):
@@ -51,10 +51,7 @@ class LookbackTestCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.files, ignore_errors=True)
 
     def config_file(self, settings):
-        path = os.path.join(self.files, "git-swabbed.json")
-        with open(path, "w") as f:
-            json.dump(settings, f)
-        return path
+        return write_config(os.path.join(self.files, "git-swabbed.yml"), {"scanning": settings})
 
     def reported(self, cc, days_old):
         path = write_report(os.path.join(self.files, f"report-{days_old}.json"), days_old)

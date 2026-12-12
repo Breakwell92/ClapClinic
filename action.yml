@@ -16,11 +16,12 @@ inputs:
     default: ${{ github.repository }}
   config-file:
     description: >
-      Path to a JSON file in the repo holding non-sensitive settings, using the
-      same names as these inputs. An input given here always wins over the
-      file. Credentials and the addresses they are sent to are not accepted
-      from the file. Use "none" to ignore the file.
-    default: .github/git-swabbed.json
+      Path to a YAML file in the repo holding non-sensitive settings, grouped
+      by service (see example-config.yml): slack.mention is the slack-mention
+      input. An input given here always wins over the file. Credentials and
+      the addresses they are sent to are not accepted from the file. Use
+      "none" to ignore the file.
+    default: .github/git-swabbed.yml
   lookback-days:
     description: How many days back to look for newly published advisories. Default 7.
     default: ""

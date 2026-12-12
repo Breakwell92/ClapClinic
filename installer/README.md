@@ -16,7 +16,7 @@ gh git-swabbed init
 ```
 
 It asks which notification channels and AI route you want, writes
-`.github/workflows/git-swabbed.yml` and a starter `.github/git-swabbed.json`,
+`.github/workflows/git-swabbed.yml` and a starter `.github/git-swabbed.yml`,
 and offers to set the secrets that setup needs through the CLI. It won't
 overwrite an existing setup unless run with `--force`.
 

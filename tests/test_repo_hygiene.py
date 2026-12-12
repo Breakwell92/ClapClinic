@@ -72,7 +72,8 @@ class RepoHygieneTest(unittest.TestCase):
 
     def test_source_files_are_not_ignored(self):
         paths = ["git_swabbed.py", "action.yml", "tests/fixtures/old.json",
-                 "example-config.json", "README.md"]
+                 "example-config.yml", "README.md", "vendor/yaml/__init__.py",
+                 "vendor/yaml/LICENSE", "vendor/README.md"]
         self.assertEqual(ignored_by_gitignore(paths), [])
 
 

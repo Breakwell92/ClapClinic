@@ -1,16 +1,18 @@
 """Runs installer/gh-git-swabbed with piped answers and stub git and gh, and
-checks the files it writes: valid JSON, and workflow values that survive
-quotes, colons and backslashes. Uses the local bash: 3.2 on macOS, 5 on the
+checks the files it writes: a config file the action reads back, and workflow
+values that survive quotes, colons and backslashes. Uses the local bash: 3.2 on macOS, 5 on the
 Ubuntu CI runners, so CI also runs the installer in a bash:3.2 container and
 lints the workflow with actionlint."""
-import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "vendor"))
+import yaml  # noqa: E402  (the copy bundled with the action)
 INSTALLER = os.path.join(ROOT, "installer", "gh-git-swabbed")
 RUNNER = os.path.join(ROOT, "tests", "run_installer.sh")
 BASH = shutil.which("bash")
@@ -33,10 +35,23 @@ def yaml_single_quoted(value):
     return inner.replace("''", "'")
 
 
+def flatten(config):
+    """The config file's settings as {"section.key": value}, top-level ones
+    as {"key": value}; empty sections (only comments under them) left out."""
+    flat = {}
+    for key, value in (config or {}).items():
+        if isinstance(value, dict):
+            flat.update({f"{key}.{k}": v for k, v in value.items()})
+        elif value is not None:
+            flat[key] = value
+    return flat
+
+
 @unittest.skipUnless(BASH, "needs bash")
 class InstallerTest(unittest.TestCase):
     def run_installer(self, answers, env=None):
-        """Returns the workflow text and parsed config. Also sets self.gh_calls
+        """Returns the workflow text and the config file's settings, flattened
+        (see flatten). Also sets self.config_path, self.gh_calls
         (the stub gh's arguments, one string per call) and self.result."""
         out = tempfile.mkdtemp(prefix="git-swabbed-installer-")
         self.addCleanup(shutil.rmtree, out, ignore_errors=True)
@@ -51,8 +66,9 @@ class InstallerTest(unittest.TestCase):
         github = os.path.join(out, "repo", ".github")
         with open(os.path.join(github, "workflows", "git-swabbed.yml")) as f:
             workflow = f.read()
-        with open(os.path.join(github, "git-swabbed.json")) as f:
-            config = json.load(f)
+        self.config_path = os.path.join(github, "git-swabbed.yml")
+        with open(self.config_path) as f:
+            config = flatten(yaml.safe_load(f))
         return workflow, config
 
     def with_values(self, workflow):
@@ -68,7 +84,7 @@ class InstallerTest(unittest.TestCase):
     def test_slack_only(self):
         # channels, AI, fix PRs, agent prompt, Security tab, set secrets now
         workflow, config = self.run_installer(["slack", "none", "n", "n", "n", "n"])
-        self.assertEqual(config, {"lookback-days": 7, "notify": ["slack"]})
+        self.assertEqual(config, {"scanning.lookback-days": 7, "notify": ["slack"]})
         self.assertIn("slack-webhook-url: ${{ secrets.SWAB_SLACK_WEBHOOK_URL }}", workflow)
         self.assertIn("permissions:\n  contents: read\n", workflow)
         self.assertEqual(self.gh_calls, [])
@@ -86,11 +102,12 @@ class InstallerTest(unittest.TestCase):
             t["email-to"], "anthropic", t["ai-model"], "y", "n", "y", "n", "n",
         ])
         self.assertEqual(config["notify"], ["jira", "email"])
-        self.assertEqual(config["jira-project-key"], t["jira-project-key"])
-        self.assertEqual(config["ai-model"], t["ai-model"])
+        self.assertEqual(config["jira.project-key"], t["jira-project-key"])
+        self.assertEqual(config["ai.model"], t["ai-model"])
         # read strips the trailing tab; nothing else is lost.
-        self.assertEqual(config["email-to"], t["email-to"].rstrip("\t"))
-        self.assertIs(config["create-pr"], True)
+        self.assertEqual(config["email.to"], t["email-to"].rstrip("\t"))
+        self.assertEqual(config["ai.provider"], "anthropic")
+        self.assertIs(config["fixes.create-pr"], True)
         self.assertIs(config["agent-prompt"], True)
         values = self.with_values(workflow)
         self.assertEqual(yaml_single_quoted(values["jira-base-url"]), t["jira-base-url"])
@@ -103,7 +120,7 @@ class InstallerTest(unittest.TestCase):
         # Every list the installer expands can be empty here: no channel, so
         # no inputs, settings or secrets. bash 3.2 aborted on that.
         workflow, config = self.run_installer([",", "none", "n", "n", "n"])
-        self.assertEqual(config, {"lookback-days": 7})
+        self.assertEqual(config, {"scanning.lookback-days": 7})
         self.assertNotIn("        with:\n          ", workflow.split("uses: ", 2)[-1])
 
     def test_control_characters_are_dropped_from_both_files(self):
@@ -114,7 +131,7 @@ class InstallerTest(unittest.TestCase):
         values = self.with_values(workflow)
         self.assertEqual(yaml_single_quoted(values["jira-base-url"]), "https://x[D")
         self.assertEqual(yaml_single_quoted(values["smtp-host"]), "smtpx")
-        self.assertEqual(config["jira-project-key"], "KEY[D")
+        self.assertEqual(config["jira.project-key"], "KEY[D")
 
     def test_unusual_output_path(self):
         # The stub git must hand back any path unchanged.
@@ -124,31 +141,59 @@ class InstallerTest(unittest.TestCase):
         result = subprocess.run([BASH, RUNNER, INSTALLER, out], input="slack\nnone\nn\nn\nn\nn\n",
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(os.path.exists(os.path.join(out, "repo", ".github", "git-swabbed.json")))
+        self.assertTrue(os.path.exists(os.path.join(out, "repo", ".github", "git-swabbed.yml")))
 
-    def test_tab_inside_an_answer_is_escaped_in_json(self):
+    def test_tab_inside_an_answer_is_dropped(self):
+        # YAML allows no control characters in a single-quoted scalar.
         _, config = self.run_installer(["jira", "https://x", "A\tB", "none", "n", "n", "n", "n"])
-        self.assertEqual(config["jira-project-key"], "A\tB")
+        self.assertEqual(config["jira.project-key"], "AB")
+
+    def test_the_action_reads_back_every_answer(self):
+        t = TRICKY
+        self.run_installer([
+            "jira, email, google-sheets", t["jira-base-url"], t["jira-project-key"], t["smtp-host"],
+            t["email-to"], "1AbC", "Log: #1 'a' \"b\"", "anthropic", t["ai-model"],
+            "y", "n", "y", "y", "n",
+        ])
+        from helpers import load_git_swabbed
+        cc = load_git_swabbed(self, {"CONFIG_FILE": self.config_path})
+        self.assertEqual(cc.CONFIG_ERRORS, [])
+        self.assertEqual({name: cc.env(name) for name in (
+            "NOTIFY", "JIRA_PROJECT_KEY", "EMAIL_TO", "GOOGLE_SHEETS_ID", "GOOGLE_SHEETS_TAB",
+            "AI_PROVIDER", "AI_MODEL", "CREATE_PR", "AGENT_PROMPT", "UPLOAD_SARIF", "LOOKBACK_DAYS")}, {
+            "NOTIFY": "jira,email,google-sheets", "JIRA_PROJECT_KEY": t["jira-project-key"],
+            "EMAIL_TO": t["email-to"].rstrip("\t"), "GOOGLE_SHEETS_ID": "1AbC",
+            "GOOGLE_SHEETS_TAB": "Log: #1 'a' \"b\"", "AI_PROVIDER": "anthropic",
+            "AI_MODEL": t["ai-model"], "CREATE_PR": "true", "AGENT_PROMPT": "true",
+            "UPLOAD_SARIF": "true", "LOOKBACK_DAYS": "7"})
+
+    def test_unchosen_options_are_left_commented_out(self):
+        self.run_installer(["slack", "none", "n", "n", "n", "n"])
+        with open(self.config_path) as f:
+            text = f.read()
+        for line in ("# agent-prompt: true", "  # create-pr: true", "  # upload-sarif: true",
+                     "  # fail-on-findings: true", "# ai:"):
+            self.assertIn(line + "\n", text)
 
     def test_answer_that_looks_like_an_echo_option_is_kept(self):
         _, config = self.run_installer(["jira", "https://x", "-n", "none", "n", "n", "n", "n"])
-        self.assertEqual(config["jira-project-key"], "-n")
+        self.assertEqual(config["jira.project-key"], "-n")
 
     def test_security_tab_adds_the_setting_and_its_permission(self):
         # channels, AI, fix PRs, agent prompt, Security tab, set secrets now
         workflow, config = self.run_installer(["slack", "none", "n", "n", "y", "n"])
-        self.assertIs(config["upload-sarif"], True)
+        self.assertIs(config["security-tab.upload-sarif"], True)
         self.assertIn("permissions:\n  contents: read\n  security-events: write\n", workflow)
 
     def test_security_tab_with_fix_prs_keeps_every_permission(self):
         workflow, config = self.run_installer(["slack", "none", "y", "n", "n", "y", "n"])
-        self.assertIs(config["upload-sarif"], True)
+        self.assertIs(config["security-tab.upload-sarif"], True)
         self.assertIn("permissions:\n  contents: write\n  pull-requests: write\n"
                       "  security-events: write\n", workflow)
 
     def test_security_tab_is_off_by_default(self):
         workflow, config = self.run_installer(["slack", "none", "n", "n", "", "n"])
-        self.assertNotIn("upload-sarif", config)
+        self.assertNotIn("security-tab.upload-sarif", config)
         self.assertNotIn("security-events", workflow)
 
     def test_github_issue_only_adds_the_issues_permission(self):
@@ -175,8 +220,8 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
         workflow, config = self.run_installer(
             ["google-sheets", "1AbC-sheet_id", "Security log", "none", "n", "n", "n", "n"])
         self.assertEqual(config, {
-            "lookback-days": 7, "google-sheets-id": "1AbC-sheet_id",
-            "google-sheets-tab": "Security log", "notify": ["google-sheets"],
+            "scanning.lookback-days": 7, "google-sheets.id": "1AbC-sheet_id",
+            "google-sheets.tab": "Security log", "notify": ["google-sheets"],
         })
         self.assertIn(
             "google-service-account-json: ${{ secrets.SWAB_GOOGLE_SERVICE_ACCOUNT_JSON }}", workflow)
@@ -185,12 +230,12 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
 
     def test_google_sheets_tab_defaults_to_sheet1(self):
         _, config = self.run_installer(["google-sheets", "id", "", "none", "n", "n", "n", "n"])
-        self.assertEqual(config["google-sheets-tab"], "Sheet1")
+        self.assertEqual(config["google-sheets.tab"], "Sheet1")
 
     def test_pr_permission_is_set_after_a_yes(self):
         # channels, AI, fix PRs, allow Actions to open PRs, agent prompt, Security tab, secrets
         workflow, config = self.run_installer(["slack", "none", "y", "y", "n", "n", "n"])
-        self.assertIs(config["create-pr"], True)
+        self.assertIs(config["fixes.create-pr"], True)
         self.assertEqual(self.gh_calls, [REPO_VIEW_CALL, PR_PERMISSION_CALL])
         self.assertIn("Allowed GitHub Actions to create pull requests in octo/demo.",
                       self.result.stdout)
@@ -261,7 +306,7 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
     def test_failed_permission_call_does_not_stop_the_installer(self):
         _, config = self.run_installer(["slack", "none", "y", "y", "n", "n", "n"],
                                        env={"STUB_GH_API_FAILS": "1"})
-        self.assertIs(config["create-pr"], True)
+        self.assertIs(config["fixes.create-pr"], True)
         self.assertEqual(self.gh_calls, [REPO_VIEW_CALL, PR_PERMISSION_CALL])
         self.assertIn("Could not change it", self.result.stderr)
 

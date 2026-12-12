@@ -8,7 +8,7 @@
 #   gh git-swabbed init
 #
 # It writes .github/workflows/git-swabbed.yml and a starter
-# .github/git-swabbed.json, then offers to set the secrets it needs.
+# .github/git-swabbed.yml, then offers to set the secrets it needs.
 #
 # Runs on bash 3.2 (macOS): no bash 4 features, and every array that can be
 # empty is expanded as ${arr[@]+"${arr[@]}"}, since bash 3.2 with set -u
@@ -39,20 +39,13 @@ yaml_str() { # yaml_str "value": a single-quoted YAML scalar
   printf "'%s'" "$(printf '%s' "$1" | tr -d '\000-\037\177' | sed "s/'/''/g")"
 }
 
-json_str() { # json_str "value": a JSON string
-  # Escape \ and " and turn a tab into \t; drop other control characters,
-  # which a typed answer should not contain.
-  printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' \
-    | sed "s/$(printf '\t')/\\\\t/g" | tr -d '\000-\010\013-\037\177')"
-}
-
 [ "${1:-}" = "init" ] || { echo "Usage: gh git-swabbed init [--force]"; exit 1; }
 force=false
 [ "${2:-}" = "--force" ] && force=true
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run this inside a git repository."
 workflow="$root/.github/workflows/git-swabbed.yml"
-config="$root/.github/git-swabbed.json"
+config="$root/.github/git-swabbed.yml"
 if ! $force && { [ -e "$workflow" ] || [ -e "$config" ]; }; then
   die "GitSwabbed is already set up here. Use --force to overwrite."
 fi
@@ -65,8 +58,10 @@ echo "Setting up GitSwabbed in $root"
 echo
 
 inputs=()       # lines for the workflow's "with:" block
-settings=()     # entries for the JSON config file
 secrets=()      # secrets the user must add
+# Settings for the config file, written grouped by service at the end.
+notify_list="" jira_key="" email_to="" sheet_id="" sheet_tab=""
+ai_provider="" ai_model="" create_pr=false agent_prompt=false upload_sarif=false
 permissions=("contents: read")
 
 # ---- Notifications
@@ -84,14 +79,14 @@ for channel in ${chosen[@]+"${chosen[@]}"}; do
       inputs+=("jira-base-url: $(yaml_str "$(ask "Jira address" "https://your-company.atlassian.net")")")
       inputs+=('jira-email: ${{ secrets.SWAB_JIRA_EMAIL }}')
       inputs+=('jira-api-token: ${{ secrets.SWAB_JIRA_API_TOKEN }}')
-      settings+=("\"jira-project-key\": $(json_str "$(ask "Jira project key" "SEC")")")
+      jira_key=$(ask "Jira project key" "SEC")
       secrets+=("SWAB_JIRA_EMAIL" "SWAB_JIRA_API_TOKEN")
       ;;
     email)
       inputs+=("smtp-host: $(yaml_str "$(ask "SMTP server" "smtp.example.com")")")
       inputs+=('smtp-username: ${{ secrets.SWAB_SMTP_USERNAME }}')
       inputs+=('smtp-password: ${{ secrets.SWAB_SMTP_PASSWORD }}')
-      settings+=("\"email-to\": $(json_str "$(ask "Send alerts to" "security@example.com")")")
+      email_to=$(ask "Send alerts to" "security@example.com")
       secrets+=("SWAB_SMTP_USERNAME" "SWAB_SMTP_PASSWORD")
       ;;
     webhook)
@@ -104,30 +99,28 @@ for channel in ${chosen[@]+"${chosen[@]}"}; do
     google-sheets)
       sheet_id=$(ask "Google Sheet ID (the part of its URL between /d/ and /edit)")
       [ -n "$sheet_id" ] || die "Google Sheets needs the sheet ID."
-      settings+=("\"google-sheets-id\": $(json_str "$sheet_id")")
-      settings+=("\"google-sheets-tab\": $(json_str "$(ask "Sheet tab name" "Sheet1")")")
+      sheet_tab=$(ask "Sheet tab name" "Sheet1")
       inputs+=('google-service-account-json: ${{ secrets.SWAB_GOOGLE_SERVICE_ACCOUNT_JSON }}')
       secrets+=("SWAB_GOOGLE_SERVICE_ACCOUNT_JSON")
       ;;
     "") continue ;;
     *) die "unknown channel '$channel'." ;;
   esac
-  notify_json+="${notify_json:+, }\"$channel\""
+  notify_list+="${notify_list:+, }$channel"
 done
-[ -n "$notify_json" ] && settings+=("\"notify\": [$notify_json]")
 
 # ---- AI
 ai=$(ask "AI triage: none, anthropic, openai, gemini or claude-code" "none")
 case "$ai" in
   none) ;;
   anthropic | openai | gemini)
-    settings+=("\"ai-provider\": \"$ai\"")
-    settings+=("\"ai-model\": $(json_str "$(ask "Model name to use")")")
+    ai_provider=$ai
+    ai_model=$(ask "Model name to use")
     inputs+=('ai-api-key: ${{ secrets.SWAB_AI_API_KEY }}')
     secrets+=("SWAB_AI_API_KEY")
     ;;
   claude-code)
-    settings+=("\"ai-provider\": \"claude-code\"")
+    ai_provider=claude-code
     if confirm "Use a Claude subscription token (from 'claude setup-token') instead of an API key?" "y"; then
       inputs+=('claude-code-oauth-token: ${{ secrets.SWAB_CLAUDE_CODE_OAUTH_TOKEN }}')
       secrets+=("SWAB_CLAUDE_CODE_OAUTH_TOKEN")
@@ -141,7 +134,7 @@ esac
 
 # ---- Extras
 if confirm "Open pull requests that update affected npm and Composer dependencies?" "n"; then
-  settings+=('"create-pr": true')
+  create_pr=true
   permissions=("contents: write" "pull-requests: write" ${permissions[@]+"${permissions[@]:1}"})
   # The workflow token can only open pull requests once the repo allows it.
   # Name the repo explicitly. With several remotes (a fork clone with an
@@ -171,10 +164,10 @@ if confirm "Open pull requests that update affected npm and Composer dependencie
   fi
 fi
 if confirm "Add a ready-made prompt for a coding agent to each notification?" "n"; then
-  settings+=('"agent-prompt": true')
+  agent_prompt=true
 fi
 if confirm "Also show advisories as alerts in the repo's Security tab (code scanning; private repos need GitHub Code Security)?" "n"; then
-  settings+=('"upload-sarif": true')
+  upload_sarif=true
   permissions+=("security-events: write")
 fi
 
@@ -208,7 +201,7 @@ jobs:
           # GitSwabbed pushes fix PRs with its own github-token input.
           persist-credentials: false
 
-      # Other settings live in .github/git-swabbed.json
+      # Other settings live in .github/git-swabbed.yml
       - uses: $ACTION
 EOF
   if [ ${#inputs[@]} -gt 0 ]; then
@@ -217,13 +210,64 @@ EOF
   fi
 } > "$workflow"
 
+on_off() { # on_off true|false "line": the line, commented out when false
+  if $1; then printf '%s\n' "$2"; else printf '# %s\n' "$2"; fi
+}
+
 {
-  echo "{"
-  printf '  "lookback-days": 7'
-  for entry in ${settings[@]+"${settings[@]}"}; do
-    printf ',\n  %s' "$entry"
-  done
-  printf '\n}\n'
+  cat <<EOF
+# GitSwabbed settings. Anything set in the workflow's with: block wins.
+# Inside a section the service's name is dropped: slack.mention is the
+# slack-mention input. Credentials stay in secrets, never here.
+# Every setting: https://github.com/${ACTION%%@*}/blob/main/example-config.yml
+# Uncomment a line to use it.
+
+# Channels to notify: slack, jira, email, webhook, github-issue,
+# google-sheets, or auto (every channel whose settings are present).
+EOF
+  if [ -n "$notify_list" ]; then echo "notify: [$notify_list]"; else echo "# notify: [slack]"; fi
+  echo
+  echo "# Add a ready-made prompt for a coding agent to each notification."
+  on_off $agent_prompt "agent-prompt: true"
+  cat <<EOF
+
+scanning:
+  # Report advisories published in the last N days.
+  lookback-days: 7
+  # Fail the job when something new is found.
+  # fail-on-findings: true
+  # Container images to scan as well.
+  # images: [ghcr.io/your-org/app:latest]
+
+EOF
+  if [ -n "$ai_provider" ]; then
+    echo "ai:"
+    echo "  provider: $ai_provider"
+    [ -n "$ai_model" ] && echo "  model: $(yaml_str "$ai_model")"
+    echo "  # Let the AI read the code that uses each affected package."
+    echo "  # code-context: true"
+  else
+    echo "# ai:"
+    echo "#   provider: claude-code     # or anthropic, openai, gemini"
+  fi
+  echo
+  echo "fixes:"
+  echo "  # Open pull requests that update affected npm and Composer dependencies."
+  on_off $create_pr "  create-pr: true" | sed 's/^# /  # /; s/^  # \{0,1\}  create/  # create/'
+  if [ -n "$jira_key" ]; then
+    printf '\njira:\n  project-key: %s\n  # labels: [security]\n' "$(yaml_str "$jira_key")"
+  fi
+  if [ -n "$email_to" ]; then
+    printf '\nemail:\n  to: %s\n' "$(yaml_str "$email_to")"
+  fi
+  if [ -n "$sheet_id" ]; then
+    printf '\ngoogle-sheets:\n  id: %s\n  tab: %s\n' "$(yaml_str "$sheet_id")" "$(yaml_str "$sheet_tab")"
+  fi
+  echo
+  echo "security-tab:"
+  echo "  # Show advisories as alerts in the repo's Security tab (needs"
+  echo "  # security-events: write in the workflow's permissions)."
+  if $upload_sarif; then echo "  upload-sarif: true"; else echo "  # upload-sarif: true"; fi
 } > "$config"
 
 echo

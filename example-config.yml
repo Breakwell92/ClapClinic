@@ -1,0 +1,74 @@
+# GitSwabbed settings: copy to .github/git-swabbed.yml in your repo.
+#
+# Anything set in the workflow's with: block wins over this file. Inside a
+# section the service's name is dropped: slack.mention is the slack-mention
+# input. Credentials (tokens, passwords, webhook URLs) and the addresses
+# they're sent to can't go here: pass them to the action from secrets.
+# Uncomment a line to use it.
+
+# Channels to notify: slack, jira, email, webhook, github-issue,
+# google-sheets, or auto (every channel whose settings are present).
+notify: [slack, jira, google-sheets]
+
+# Add a ready-made prompt for a coding agent to each notification.
+agent-prompt: true
+
+scanning:
+  # Report advisories published in the last N days.
+  lookback-days: 7
+  # Look for old advisories in dependencies added since the last run.
+  # new-dependency-check: true
+  # new-dependency-lookback: all     # or a number of days
+  # Report every current advisory: auto (first run only), true or false.
+  # baseline: auto
+  # Container images to scan as well.
+  # images: [ghcr.io/your-org/app:latest]
+  # Add exploit signals (CISA KEV, EPSS) to each advisory.
+  exploit-signals: true
+  # Fail the job when something new is found.
+  # fail-on-findings: true
+
+ai:
+  # none, anthropic, openai, gemini or claude-code.
+  provider: claude-code
+  # model: claude-sonnet-5-5
+  # Let the AI read the code that uses each affected package.
+  code-context: true
+
+fixes:
+  # Open pull requests that update affected npm and Composer dependencies.
+  create-pr: true
+  # Let an AI agent fix code the update breaks (needs ai.provider).
+  # ai-fix: true
+  # ai-fix-allowed-tools: Read,Edit,Bash(npm test)
+
+slack:
+  mention: "<@U012ABCDEF>"
+  # max-length: 2500
+
+jira:
+  project-key: SEC
+  issue-type: Task
+  labels: [security, ai-agent]
+  assignee-account-id: 5b10ac8d82e05b22cc7d4ef5
+  # email: security-bot@example.com
+
+# email:
+#   to: security@example.com
+#   from: git-swabbed@example.com
+#   smtp-port: 587
+#   smtp-username: git-swabbed
+
+# github-issue:
+#   assignees: [octocat]
+#   labels: [security]
+#   mention: "@your-org/security"
+
+google-sheets:
+  id: 1AbCdEfGhIjKlMnOpQrStUvWxYz
+  tab: Security log
+
+# security-tab:
+#   # Show advisories as code scanning alerts in the repo's Security tab.
+#   # Needs security-events: write in the workflow's permissions.
+#   upload-sarif: true
