@@ -1,0 +1,27 @@
+{
+  "results": [
+    {
+      "source": {"path": "/github/workspace/requirements.txt", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "requests", "version": "2.19.0", "ecosystem": "PyPI"},
+          "groups": [{"ids": ["GHSA-old0-0000-0001"], "aliases": ["GHSA-old0-0000-0001"], "max_severity": "6.1"}],
+          "vulnerabilities": [
+            {
+              "id": "GHSA-old0-0000-0001",
+              "summary": "Old advisory in requests",
+              "published": "2022-03-01T00:00:00Z",
+              "modified": "2022-03-01T00:00:00Z",
+              "affected": [
+                {
+                  "package": {"name": "requests", "ecosystem": "PyPI"},
+                  "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.20.0"}]}]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,145 @@
+"""Offline tests for load_findings() and the seen list."""
+import json
+import os
+import unittest
+from datetime import timedelta
+
+from helpers import FIXED_NOW, ClapClinicTestCase, fixture
+
+
+class LoadFindingsTest(ClapClinicTestCase):
+    env = {"LOOKBACK_DAYS": "7"}
+
+    def load(self, name, seen=None, label=None):
+        return self.cc.load_findings(seen or {}, fixture(name), label)
+
+    def test_fresh_advisory_is_kept(self):
+        findings = self.load("fresh.json")
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        self.assertEqual(f["key"], "GHSA-fres-h000-0001|left-pad")
+        self.assertEqual(f["package"], "left-pad")
+        self.assertEqual(f["ecosystem"], "npm")
+        self.assertEqual(f["installed_version"], "1.0.0")
+        self.assertEqual(f["fixed_versions"], ["1.3.0"])
+        self.assertEqual(f["severity"], "CVSS 7.5")
+        self.assertFalse(f["malicious"])
+        self.assertEqual(f["published"], "2026-12-09")
+        self.assertEqual(f["url"], "https://osv.dev/vulnerability/GHSA-fres-h000-0001")
+
+    def test_old_advisory_is_dropped(self):
+        self.assertEqual(self.load("old.json"), [])
+
+    def test_lookback_window_comes_from_the_setting(self):
+        # Published 2026-12-09 08:00 and NOW is 2026-12-10 12:00, so the
+        # advisory is 28 hours old: outside a 1-day window, inside a 2-day one.
+        cc = self.cc
+        cc.LOOKBACK_DAYS = 1
+        self.assertEqual(self.load("fresh.json"), [])
+        cc.LOOKBACK_DAYS = 2
+        self.assertEqual(len(self.load("fresh.json")), 1)
+
+    def test_malware_is_kept_whatever_its_age(self):
+        findings = self.load("malware.json")
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        self.assertEqual(f["id"], "MAL-2022-0001")
+        self.assertTrue(f["malicious"])
+        self.assertEqual(f["severity"], "MALICIOUS")
+        self.assertEqual(f["published"], "2022-01-15")
+
+    def test_withdrawn_advisory_is_dropped(self):
+        self.assertEqual(self.load("withdrawn.json"), [])
+
+    def test_ghsa_and_cve_pair_is_reported_once(self):
+        findings = self.load("alias_pair.json")
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        self.assertEqual(f["id"], "GHSA-pair-0000-0001")
+        self.assertEqual(f["aliases"], ["CVE-2026-99999"])
+        self.assertEqual(f["severity"], "HIGH")  # database_specific wins over CVSS
+
+    def test_already_seen_key_is_skipped(self):
+        seen = {"GHSA-fres-h000-0001|left-pad": (FIXED_NOW - timedelta(days=1)).isoformat()}
+        self.assertEqual(self.load("fresh.json", seen), [])
+
+    def test_seen_key_for_another_package_does_not_skip(self):
+        seen = {"GHSA-fres-h000-0001|other-pkg": FIXED_NOW.isoformat()}
+        self.assertEqual(len(self.load("fresh.json", seen)), 1)
+
+    def test_image_report_uses_the_label(self):
+        findings = self.load("image.json", label="image alpine:3.19")
+        self.assertEqual(len(findings), 1)  # the 2021 advisory is too old
+        f = findings[0]
+        self.assertEqual(f["key"], "CVE-2026-11111|openssl|image alpine:3.19")
+        self.assertEqual(f["lockfile"], "image alpine:3.19")
+        self.assertEqual(f["ecosystem"], "Alpine:v3.19")
+        self.assertEqual(f["fixed_versions"], ["3.1.5-r0"])
+        self.assertEqual(f["severity"], "CVSS 9.8")
+
+    def test_image_seen_key_does_not_hide_the_same_issue_in_a_lockfile(self):
+        seen = {"CVE-2026-11111|openssl": FIXED_NOW.isoformat()}
+        self.assertEqual(len(self.load("image.json", seen, "image alpine:3.19")), 1)
+
+    def test_missing_report_gives_no_findings(self):
+        self.assertEqual(self.cc.load_findings({}, "does-not-exist.json"), [])
+
+    def test_unreadable_report_gives_no_findings(self):
+        with open("broken.json", "w") as f:
+            f.write("{not json")
+        self.assertEqual(self.cc.load_findings({}, "broken.json"), [])
+
+    def test_default_path_is_scan_file(self):
+        with open(fixture("fresh.json")) as src, open("osv-results.json", "w") as dst:
+            dst.write(src.read())
+        self.assertEqual(len(self.cc.load_findings({})), 1)
+
+
+class SeenListTest(ClapClinicTestCase):
+    def write_seen(self, data):
+        os.makedirs(os.path.dirname(self.cc.SEEN_FILE), exist_ok=True)
+        with open(self.cc.SEEN_FILE, "w") as f:
+            json.dump(data, f)
+
+    def test_default_location(self):
+        self.assertEqual(self.cc.SEEN_FILE, ".clap-clinic/seen.json")
+
+    def test_missing_file_gives_empty_list(self):
+        self.assertEqual(self.cc.load_seen(), {})
+
+    def test_unreadable_file_gives_empty_list(self):
+        os.makedirs(".clap-clinic")
+        with open(self.cc.SEEN_FILE, "w") as f:
+            f.write("not json")
+        self.assertEqual(self.cc.load_seen(), {})
+
+    def test_entries_older_than_30_days_are_forgotten(self):
+        recent = (FIXED_NOW - timedelta(days=29)).isoformat()
+        old = (FIXED_NOW - timedelta(days=31)).isoformat()
+        self.write_seen({"A|pkg": recent, "B|pkg": old})
+        self.assertEqual(self.cc.load_seen(), {"A|pkg": recent})
+
+    def test_save_then_load_round_trips(self):
+        seen = {"GHSA-fres-h000-0001|left-pad": FIXED_NOW.isoformat()}
+        self.cc.save_seen(seen)
+        self.assertTrue(os.path.isfile(".clap-clinic/seen.json"))
+        self.assertEqual(self.cc.load_seen(), seen)
+
+    def test_save_creates_nested_directory_from_setting(self):
+        cc = self.cc
+        cc.SEEN_FILE = os.path.join("state", "nested", "seen.json")
+        cc.save_seen({"X|y": FIXED_NOW.isoformat()})
+        self.assertTrue(os.path.isfile(cc.SEEN_FILE))
+
+
+class SeenFileSettingTest(ClapClinicTestCase):
+    env = {"SEEN_FILE": "custom/seen.json", "SCAN_FILE": "custom-scan.json", "LOOKBACK_DAYS": "3"}
+
+    def test_settings_come_from_the_environment(self):
+        self.assertEqual(self.cc.SEEN_FILE, "custom/seen.json")
+        self.assertEqual(self.cc.SCAN_FILE, "custom-scan.json")
+        self.assertEqual(self.cc.LOOKBACK_DAYS, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,28 @@
+{
+  "results": [
+    {
+      "source": {"path": "/github/workspace/package-lock.json", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "lodash", "version": "4.17.20", "ecosystem": "npm"},
+          "groups": [{"ids": ["GHSA-with-draw-0001"], "aliases": ["GHSA-with-draw-0001"], "max_severity": "5.3"}],
+          "vulnerabilities": [
+            {
+              "id": "GHSA-with-draw-0001",
+              "summary": "Withdrawn advisory in lodash",
+              "published": "2026-12-09T08:00:00Z",
+              "modified": "2026-12-09T20:00:00Z",
+              "withdrawn": "2026-12-09T20:00:00Z",
+              "affected": [
+                {
+                  "package": {"name": "lodash", "ecosystem": "npm"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "4.17.21"}]}]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
