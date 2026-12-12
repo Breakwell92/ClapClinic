@@ -71,22 +71,27 @@ jobs:
         # Stub git and gh (tests/run_installer.sh). "slack" is the plain
         # case; "tricky" puts quotes, colons, a backslash and a # in answers;
         # "empty" chooses no channel, so every list the installer expands is
-        # empty (bash 3.2 with set -u aborted on that).
+        # empty (bash 3.2 with set -u aborted on that); "sheets" sets up Google
+        # Sheets and fix PRs and says yes to the repo setting, which the stub
+        # gh records.
         run: |
           gen="$RUNNER_TEMP/installer"
           mkdir -p "$gen"
           printf 'slack\nnone\nn\nn\nn\n' > "$gen/slack.txt"
           printf ',\nnone\nn\nn\n' > "$gen/empty.txt"
+          printf '%s\n' google-sheets 1AbC-id 'Security log' none y y n n > "$gen/sheets.txt"
           printf '%s\n' 'jira, email' "https://x.atlassian.net/a\"b: c'd" 'K"E: Y\Z' \
-            'smtp: "x" # not a comment' 'a"b:c@example.com' anthropic 'm"o: d\el' y y n \
+            'smtp: "x" # not a comment' 'a"b:c@example.com' anthropic 'm"o: d\el' y n y n \
             > "$gen/tricky.txt"
-          for run in slack tricky empty; do
+          for run in slack tricky empty sheets; do
             docker run --rm -i -v "$PWD:/src:ro" -v "$gen:/out" "$BASH32_IMAGE" \
               bash /src/tests/run_installer.sh /src/installer/gh-clap-clinic "/out/$run" \
               < "$gen/$run.txt"
             python3 -c 'import json, sys; print(json.load(open(sys.argv[1])))' \
               "$gen/$run/repo/.github/clap-clinic.json"
           done
+          grep -qxF '[api][-X][PUT][repos/octo/demo/actions/permissions/workflow][-F][can_approve_pull_request_reviews=true]' \
+            "$gen/sheets/gh-calls"
       - name: Install actionlint (checksum verified)
         run: |
           tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
@@ -96,7 +101,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
       - name: actionlint the generated workflows
         run: |
-          for run in slack tricky empty; do
+          for run in slack tricky empty sheets; do
             (cd "$RUNNER_TEMP/installer/$run/repo" &&
               "$RUNNER_TEMP/actionlint" -no-color .github/workflows/clap-clinic.yml)
           done
