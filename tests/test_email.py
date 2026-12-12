@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import smtplib
 import socket
 import sys
 import threading
@@ -28,6 +29,10 @@ class FakeSMTP:
         self.host, self.port, self.timeout = host, port, timeout
         self.calls = []
         FakeSMTP.instances.append(self)
+        if port == 465 and type(self) is FakeSMTP:
+            # Like real smtplib: plain SMTP to an implicit-TLS port gets no
+            # greeting, so the constructor times out.
+            raise smtplib.SMTPServerDisconnected("timed out waiting for the greeting")
 
     def __enter__(self):
         return self
@@ -119,9 +124,12 @@ class StartTlsTest(EmailTestCase):
         self.assertEqual(len(self.sent(server)), 1)
 
     def test_none_uses_plain_smtp_on_port_465_too(self):
+        # The warning must come out before the connection, which times out.
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            server = self.send(SMTP_TLS="none", SMTP_PORT="465")
+        with contextlib.redirect_stdout(out), \
+                self.assertRaises(smtplib.SMTPServerDisconnected):
+            self.send(SMTP_TLS="none", SMTP_PORT="465")
+        [server] = FakeSMTP.instances
         self.assertIs(type(server), FakeSMTP)
         self.assertEqual(server.port, 465)
         self.assertIn("::warning::smtp-tls is none but smtp-port is 465", out.getvalue())

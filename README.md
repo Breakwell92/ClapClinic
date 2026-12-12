@@ -111,9 +111,9 @@ file refuses credentials and the addresses credentials are sent to, so nobody
 who can edit it can redirect a token. For the same reason it refuses
 `smtp-tls`, which decides whether the SMTP password is encrypted. It also
 refuses `scan-path`, `osv-scanner-version`, `repository` and `config-file`,
-which the action needs before it reads the file: pass those as inputs. A refused or unknown setting,
-or a file that is not valid JSON, is reported as an error and fails the job,
-which also stops the cache saving (see
+which the action needs before it reads the file: pass those as inputs. A
+refused or unknown setting, or a file that is not valid JSON, is reported as an
+error and fails the job, which also stops the cache saving (see
 [Which advisories are reported](#which-advisories-are-reported)).
 
 | Group | Settings |

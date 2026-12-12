@@ -794,14 +794,16 @@ def notify_email(title, body, ctx):
     msg.set_content(body)
     host, port = env("SMTP_HOST"), int(env("SMTP_PORT", "587"))
     tls = SMTP_TLS
+    if tls == "none" and port == 465:
+        # Printed before connecting: smtplib.SMTP waits for a greeting that
+        # an implicit-TLS port never sends, so it times out in the constructor.
+        print("::warning::smtp-tls is none but smtp-port is 465, which usually "
+              "expects TLS from the start; the connection may hang until it times out")
     if tls == "auto" and port == 465:
         server = smtplib.SMTP_SSL(host, port, timeout=60)
     else:
         server = smtplib.SMTP(host, port, timeout=60)
     with server:
-        if tls == "none" and port == 465:
-            print("::warning::smtp-tls is none but smtp-port is 465, which usually "
-                  "expects TLS from the start; the connection may hang until it times out")
         if tls == "auto" and port != 465:
             # Falls back to HELO for an old relay that does not know EHLO;
             # has_extn() is then false.
