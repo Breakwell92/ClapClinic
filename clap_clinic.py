@@ -678,10 +678,31 @@ def csv(name, default=""):
     return [item.strip() for item in env(name, default).split(",") if item.strip()]
 
 
+# Message size limits, in characters, kept a little under each service's own
+# so a large batch is cut short instead of rejected.
+SLACK_LIMIT = 39000
+JIRA_LIMIT = 32000
+GITHUB_ISSUE_LIMIT = 65000
+
+
+def fit(body, limit):
+    """Returns body unchanged if it fits in limit characters. Otherwise cuts
+    it at a line boundary and adds a note pointing at the workflow run, so
+    the result is at most limit characters."""
+    if len(body) <= limit:
+        return body
+    note = "\n\n... truncated." + (f" Full list: {RUN_URL}" if RUN_URL else "")
+    room = max(limit - len(note), 0)
+    cut = body.rfind("\n", 0, room + 1)
+    if cut <= 0:  # no line break to cut at: cut mid-line
+        cut = room
+    return (body[:cut].rstrip() + note)[:limit]
+
+
 def notify_slack(title, body, ctx):
     mention = env("SLACK_MENTION")
     prefix = f"{mention} " if mention else ""
-    post_json(env("SLACK_WEBHOOK_URL"), {"text": f"{prefix}*{title}*\n\n{body}"})
+    post_json(env("SLACK_WEBHOOK_URL"), {"text": fit(f"{prefix}*{title}*\n\n{body}", SLACK_LIMIT)})
 
 
 def notify_jira(title, body, ctx):
@@ -689,7 +710,7 @@ def notify_jira(title, body, ctx):
     fields = {
         "project": {"key": env("JIRA_PROJECT_KEY")},
         "summary": title,
-        "description": body,
+        "description": fit(body, JIRA_LIMIT),
         "issuetype": {"name": env("JIRA_ISSUE_TYPE", "Task")},
         "labels": csv("JIRA_LABELS", "security,clap-clinic"),
     }
@@ -744,8 +765,9 @@ def notify_webhook(title, body, ctx):
 def notify_github_issue(title, body, ctx):
     """Opens an issue in this repo. Assignees, labels and a trailing mention
     let it trigger whatever picks up issues (a coding agent, a triage bot)."""
-    if env("ISSUE_MENTION"):
-        body = f"{body}\n\n{env('ISSUE_MENTION')}"
+    # The mention is kept whole after any cut: it is what triggers a bot.
+    suffix = f"\n\n{env('ISSUE_MENTION')}" if env("ISSUE_MENTION") else ""
+    body = fit(body, GITHUB_ISSUE_LIMIT - len(suffix)) + suffix
     cmd = ["gh", "issue", "create", "--title", title, "--body", body]
     for label in csv("ISSUE_LABELS"):
         cmd += ["--label", label]
