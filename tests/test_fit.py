@@ -9,7 +9,7 @@ from unittest import mock
 # tests.test_fit), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import ClapClinicTestCase
+from helpers import GitSwabbedTestCase
 
 RUN_URL = "https://github.com/example/repo/actions/runs/123"
 RUN_ENV = {
@@ -31,7 +31,7 @@ def long_body(size=100_000):
     return "\n".join(lines)[:size]
 
 
-class FitTest(ClapClinicTestCase):
+class FitTest(GitSwabbedTestCase):
     env = RUN_ENV
 
     def test_run_url_comes_from_the_environment(self):
@@ -82,7 +82,7 @@ class FitTest(ClapClinicTestCase):
         self.assertLessEqual(len(self.cc.fit(long_body(), 10)), 10)
 
 
-class NotifierSizeTest(ClapClinicTestCase):
+class NotifierSizeTest(GitSwabbedTestCase):
     env = dict(
         RUN_ENV,
         JIRA_BASE_URL="https://jira.example.test",
@@ -111,11 +111,11 @@ class NotifierSizeTest(ClapClinicTestCase):
         self.addCleanup(patcher.stop)
 
     def jira_description(self, body):
-        self.cc.notify_jira("Clap Clinic: 500 new advisories", body, {})
+        self.cc.notify_jira("GitSwabbed: 500 new advisories", body, {})
         return self.posted[-1]["fields"]["description"]
 
     def issue_body(self, body):
-        self.cc.notify_github_issue("Clap Clinic: 500 new advisories", body, {})
+        self.cc.notify_github_issue("GitSwabbed: 500 new advisories", body, {})
         cmd, stdin = self.issue_cmds[-1]
         self.assertEqual(cmd[cmd.index("--body-file") + 1], "-")
         self.assertNotIn("--body", cmd)
@@ -157,7 +157,7 @@ class NotifierSizeTest(ClapClinicTestCase):
         self.assertEqual(self.issue_body("short"), "short\n\n@copilot")
 
 
-class NotificationBodyTest(ClapClinicTestCase):
+class NotificationBodyTest(GitSwabbedTestCase):
     env = RUN_ENV
 
     def finding(self, n):

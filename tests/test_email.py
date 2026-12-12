@@ -15,7 +15,7 @@ from unittest import mock
 # tests.test_email), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import ClapClinicTestCase, load_clap_clinic
+from helpers import GitSwabbedTestCase, load_git_swabbed
 
 
 class FakeSMTP:
@@ -66,7 +66,7 @@ class FakeSMTPSSL(FakeSMTP):
     pass
 
 
-class EmailTestCase(ClapClinicTestCase):
+class EmailTestCase(GitSwabbedTestCase):
     env = {"SMTP_HOST": "mail.example.invalid", "EMAIL_TO": "team@example.invalid",
            "EMAIL_FROM": "clap@example.invalid"}
 
@@ -77,11 +77,11 @@ class EmailTestCase(ClapClinicTestCase):
 
     def send(self, offers_starttls=True, **settings):
         # Loaded again, as a run with these settings would be.
-        self.cc = load_clap_clinic(self, {**self.env, **settings})
+        self.cc = load_git_swabbed(self, {**self.env, **settings})
         FakeSMTP.offers_starttls = offers_starttls
         with mock.patch.object(self.cc.smtplib, "SMTP", FakeSMTP), \
                 mock.patch.object(self.cc.smtplib, "SMTP_SSL", FakeSMTPSSL):
-            self.cc.notify_email("Clap Clinic: 1 new advisory", "body", {})
+            self.cc.notify_email("GitSwabbed: 1 new advisory", "body", {})
         [server] = FakeSMTP.instances
         return server
 
@@ -104,7 +104,7 @@ class StartTlsTest(EmailTestCase):
         self.assertEqual(server.port, 25)
         self.assertNotIn("starttls", server.calls)
         self.assertEqual(self.sent(server),
-                         [("send", "team@example.invalid", "Clap Clinic: 1 new advisory")])
+                         [("send", "team@example.invalid", "GitSwabbed: 1 new advisory")])
 
     def test_password_is_not_sent_in_the_clear(self):
         # A server (or someone in the way) that hides STARTTLS must not get
@@ -196,31 +196,31 @@ class HeloOnlyRelay:
         self.thread.join(5)
 
 
-class RealSmtplibTest(ClapClinicTestCase):
+class RealSmtplibTest(GitSwabbedTestCase):
     def test_helo_only_relay_gets_the_mail(self):
         relay = HeloOnlyRelay()
         self.addCleanup(relay.close)
-        cc = load_clap_clinic(self, {
+        cc = load_git_swabbed(self, {
             **EmailTestCase.env, "SMTP_HOST": "127.0.0.1", "SMTP_PORT": str(relay.port),
         })
-        cc.notify_email("Clap Clinic: 1 new advisory", "body", {})
+        cc.notify_email("GitSwabbed: 1 new advisory", "body", {})
         relay.thread.join(5)
         self.assertEqual(relay.commands[:2], ["EHLO", "HELO"])
         self.assertIn("DATA", relay.commands)
         self.assertNotIn("STARTTLS", relay.commands)
 
 
-class SmtpTlsSettingTest(ClapClinicTestCase):
+class SmtpTlsSettingTest(GitSwabbedTestCase):
     def test_bad_value_is_reported_by_main_and_fails_the_run(self):
         out = io.StringIO()
-        cc = load_clap_clinic(self, {"SMTP_TLS": "yes", "SCAN_FILE": "missing.json",
+        cc = load_git_swabbed(self, {"SMTP_TLS": "yes", "SCAN_FILE": "missing.json",
                                      "GITHUB_OUTPUT": os.path.join(self.tmpdir, "out")})
         with contextlib.redirect_stdout(out):
             self.assertEqual(cc.main(), 1)
         self.assertIn("::error::smtp-tls must be 'auto' or 'none', not 'yes'", out.getvalue())
 
     def setting(self, value):
-        cc = load_clap_clinic(self, {"SMTP_TLS": value})
+        cc = load_git_swabbed(self, {"SMTP_TLS": value})
         return cc.SMTP_TLS, cc.CONFIG_ERRORS
 
     def test_values(self):
@@ -237,11 +237,11 @@ class SmtpTlsSettingTest(ClapClinicTestCase):
     def test_config_file_cannot_turn_tls_off(self):
         # It decides whether the password is encrypted, so like credentials
         # it is input only.
-        config = os.path.join(self.tmpdir, "clap-clinic.json")
+        config = os.path.join(self.tmpdir, "git-swabbed.json")
         with open(config, "w") as f:
             json.dump({"smtp-tls": "none"}, f)
         with contextlib.redirect_stdout(io.StringIO()):
-            cc = load_clap_clinic(self, {"CONFIG_FILE": config})
+            cc = load_git_swabbed(self, {"CONFIG_FILE": config})
         self.assertEqual(cc.SMTP_TLS, "auto")
         self.assertEqual(len(cc.CONFIG_ERRORS), 1)
         self.assertIn("'smtp-tls' cannot be set in the config file", cc.CONFIG_ERRORS[0])

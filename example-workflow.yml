@@ -1,7 +1,7 @@
-# Copy to .github/workflows/clap-clinic.yml in any repo you want watched.
-# It uses the published action, Breakwell92/ClapClinic@v1 (once v1 is
+# Copy to .github/workflows/git-swabbed.yml in any repo you want watched.
+# It uses the published action, Breakwell92/GitSwabbed@v1 (once v1 is
 # tagged); to run your own copy instead, change the uses: line below.
-name: Clap Clinic
+name: GitSwabbed
 
 on:
   schedule:
@@ -16,7 +16,7 @@ permissions:
   # pull-requests: write
 
 concurrency:
-  group: clap-clinic
+  group: git-swabbed
 
 jobs:
   watch:
@@ -26,12 +26,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Keep the token out of .git/config, where AI fixes could read it.
-          # Clap Clinic pushes fix PRs with its own github-token input.
+          # GitSwabbed pushes fix PRs with its own github-token input.
           persist-credentials: false
 
-      - uses: Breakwell92/ClapClinic@v1
+      - uses: Breakwell92/GitSwabbed@v1
         with:
-          # Non-sensitive settings can instead live in .github/clap-clinic.json
+          # Non-sensitive settings can instead live in .github/git-swabbed.json
           # in the repo (see example-config.json). Anything set here wins.
           # Days back to look for new advisories (default 7):
           # lookback-days: "7"
@@ -42,9 +42,9 @@ jobs:
           # Pick ONE of the ways to connect below.
 
           # 1. An API key for Anthropic, OpenAI or Gemini:
-          ai-provider: ${{ vars.CLAP_CLINIC_AI_PROVIDER }} # anthropic | openai | gemini
-          ai-model: ${{ vars.CLAP_CLINIC_AI_MODEL }}
-          ai-api-key: ${{ secrets.CLAP_CLINIC_AI_API_KEY }}
+          ai-provider: ${{ vars.GIT_SWABBED_AI_PROVIDER }} # anthropic | openai | gemini
+          ai-model: ${{ vars.GIT_SWABBED_AI_MODEL }}
+          ai-api-key: ${{ secrets.GIT_SWABBED_AI_API_KEY }}
 
           # 2. A Claude Pro or Max subscription, no API key. Run
           #    "claude setup-token" once and save the token as a secret:
@@ -59,7 +59,7 @@ jobs:
           # ai-provider: openai
           # ai-base-url: https://your-endpoint.example.com/v1
           # ai-model: your-model
-          # ai-api-key: ${{ secrets.CLAP_CLINIC_AI_API_KEY }}
+          # ai-api-key: ${{ secrets.GIT_SWABBED_AI_API_KEY }}
 
           # Opt in to pull requests that update the affected dependencies.
           # create-pr: "true"
@@ -80,7 +80,7 @@ jobs:
 
           # Hand-offs to your own automation:
           # slack-mention: "<@U012ABCDEF>" # ping a person or bot in the Slack message
-          # webhook-url: ${{ secrets.CLAP_CLINIC_WEBHOOK_URL }} # findings as JSON to any URL
+          # webhook-url: ${{ secrets.GIT_SWABBED_WEBHOOK_URL }} # findings as JSON to any URL
           # For notify: github-issue (needs issues: write permission):
           # issue-assignees: some-login
           # issue-labels: security

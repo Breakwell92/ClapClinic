@@ -10,7 +10,7 @@ from unittest import mock
 # tests.test_new_dependency_labels), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import ClapClinicTestCase
+from helpers import GitSwabbedTestCase
 
 
 def finding(package, advisory, new_dependency):
@@ -32,7 +32,7 @@ def finding(package, advisory, new_dependency):
     }
 
 
-class LabelTestCase(ClapClinicTestCase):
+class LabelTestCase(GitSwabbedTestCase):
     env = {"GITHUB_REPOSITORY": "example/repo"}
 
     def setUp(self):
@@ -69,13 +69,13 @@ class TitleTest(LabelTestCase):
     def test_counts_the_new_dependencies(self):
         self.assertEqual(
             self.cc.notification_title(self.findings),
-            "Clap Clinic: 2 new advisories affecting example/repo (1 in new dependencies)",
+            "GitSwabbed: 2 new advisories affecting example/repo (1 in new dependencies)",
         )
 
     def test_no_new_dependencies_adds_nothing(self):
         self.assertEqual(
             self.cc.notification_title([self.normal]),
-            "Clap Clinic: 1 new advisory affecting example/repo",
+            "GitSwabbed: 1 new advisory affecting example/repo",
         )
 
     def test_comes_after_the_other_counts(self):
@@ -84,7 +84,7 @@ class TitleTest(LabelTestCase):
         self.normal["new_dependency"] = True
         self.assertEqual(
             self.cc.notification_title(self.findings),
-            "Clap Clinic: 2 new advisories affecting example/repo"
+            "GitSwabbed: 2 new advisories affecting example/repo"
             " (1 malicious package) (1 actively exploited) (2 in new dependencies)",
         )
 

@@ -7,7 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import ClapClinicTestCase
+from helpers import GitSwabbedTestCase
 
 FINDINGS = [{
     "key": "GHSA-jfh8-c2jp-5v3q|log4j-core", "id": "GHSA-jfh8-c2jp-5v3q",
@@ -30,7 +30,7 @@ def gemini_reply(finish_reason):
     return {"candidates": [{"content": {"parts": [{"text": REPLY}]}, "finishReason": finish_reason}]}
 
 
-class AiTriageTest(ClapClinicTestCase):
+class AiTriageTest(GitSwabbedTestCase):
     def triage(self, provider, reply):
         os.environ.update({"AI_PROVIDER": provider, "AI_MODEL": "some-model", "AI_API_KEY": "k"})
         sent = []

@@ -1,4 +1,4 @@
-"""Every third-party action that Clap Clinic uses, or that its examples and
+"""Every third-party action that GitSwabbed uses, or that its examples and
 installer write into a workflow, is pinned to a full commit SHA with a
 comment naming the version, so a moved tag cannot change what runs."""
 import os
@@ -10,15 +10,15 @@ FILES = [
     "action.yml",
     "example-workflow.yml",
     "example-org-workflow.yml",
-    "installer/gh-clap-clinic",
+    "installer/gh-git-swabbed",
     ".github/workflows/ci.yml",
 ]
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$")
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 VERSION_COMMENT = re.compile(r"^\s+#\s+v\d+\.\d+\.\d+\s*$")
-# Clap Clinic itself: the examples name the published action by its tag,
+# GitSwabbed itself: the examples name the published action by its tag,
 # and the installer fills it in from $ACTION.
-OWN = re.compile(r"^(Breakwell92/ClapClinic@v1|\$ACTION)$")
+OWN = re.compile(r"^(Breakwell92/GitSwabbed@v1|\$ACTION)$")
 
 
 def uses_lines():
@@ -54,7 +54,7 @@ class ActionPinTest(unittest.TestCase):
                 self.assertEqual(len(versions), 1, versions)
 
     def test_checkout_keeps_persist_credentials_false(self):
-        for name in ["example-workflow.yml", "example-org-workflow.yml", "installer/gh-clap-clinic"]:
+        for name in ["example-workflow.yml", "example-org-workflow.yml", "installer/gh-git-swabbed"]:
             with open(os.path.join(ROOT, name)) as f:
                 text = f.read()
             with self.subTest(name=name):

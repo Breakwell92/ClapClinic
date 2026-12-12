@@ -9,7 +9,7 @@ from unittest import mock
 # tests.test_fix_pr), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import ClapClinicTestCase, fixture
+from helpers import GitSwabbedTestCase, fixture
 
 PR_URL = "https://github.com/example/repo/pull/42"
 LOCK_KEY = "GHSA-fres-h000-0001|left-pad"
@@ -22,7 +22,7 @@ def done(stdout="", returncode=0):
     return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="")
 
 
-class FixPrTestCase(ClapClinicTestCase):
+class FixPrTestCase(GitSwabbedTestCase):
     """Mocks git, the lockfile update and gh for create_fix_pr()."""
 
     env = {"LOOKBACK_DAYS": "7", "GH_TOKEN": "test-token", "GITHUB_REPOSITORY": "example/repo"}
@@ -106,12 +106,12 @@ class CreateFixPrTest(FixPrTestCase):
         self.assertIn("openssl (image alpine:3.19)", not_fixed)
         self.assertEqual(self.lock_finding.get("status"), "fix pull request opened")
         self.assertNotEqual(self.image_finding.get("status"), "fix pull request opened")
-        self.assertEqual(self.title(), "Clap Clinic: fix 1 advisory in 1 package")
+        self.assertEqual(self.title(), "GitSwabbed: fix 1 advisory in 1 package")
         self.assertEqual(self.updates, [{"package-lock.json": {"left-pad"}}])
 
     def test_title_claims_no_fix_without_a_re_scan(self):
         self.assertEqual(self.create([self.lock_finding], None), PR_URL)
-        self.assertEqual(self.title(), "Clap Clinic: update 1 package for 1 advisory")
+        self.assertEqual(self.title(), "GitSwabbed: update 1 package for 1 advisory")
 
     def test_branch_is_pushed_with_the_token_not_to_origin(self):
         self.create([self.lock_finding], set())
@@ -276,41 +276,41 @@ class AiFixLimitTest(FixPrTestCase):
         self.assertNotIn(f'"GHSA-{limit:04d}"', prompts[0])
 
 
-class FixPrTitleTest(ClapClinicTestCase):
+class FixPrTitleTest(GitSwabbedTestCase):
     def finding(self, package, lockfile="package-lock.json", id=None):
         self.n = getattr(self, "n", 0) + 1
         return {"package": package, "lockfile": lockfile, "id": id or f"GHSA-{self.n}"}
 
     def test_one_advisory_in_one_package(self):
         self.assertEqual(self.cc.fix_pr_title([self.finding("lodash")]),
-                         "Clap Clinic: fix 1 advisory in 1 package")
+                         "GitSwabbed: fix 1 advisory in 1 package")
 
     def test_advisories_are_counted_apart_from_packages(self):
         # Sandbox PR #1: 17 advisories, but only lodash and guzzle changed.
         resolved = ([self.finding("lodash") for _ in range(4)]
                     + [self.finding("guzzlehttp/guzzle", "composer.lock") for _ in range(13)])
         self.assertEqual(self.cc.fix_pr_title(resolved),
-                         "Clap Clinic: fix 17 advisories in 2 packages")
+                         "GitSwabbed: fix 17 advisories in 2 packages")
 
     def test_several_advisories_in_one_package(self):
         self.assertEqual(self.cc.fix_pr_title([self.finding("axios") for _ in range(3)]),
-                         "Clap Clinic: fix 3 advisories in 1 package")
+                         "GitSwabbed: fix 3 advisories in 1 package")
 
     def test_a_package_in_two_lockfiles_counts_once_per_lockfile(self):
         resolved = [self.finding("lodash", id="GHSA-x"),
                     self.finding("lodash", "web/package-lock.json", id="GHSA-x")]
         self.assertEqual(self.cc.fix_pr_title(resolved),
-                         "Clap Clinic: fix 1 advisory in 2 packages")
+                         "GitSwabbed: fix 1 advisory in 2 packages")
 
     def test_one_advisory_on_two_installed_versions_counts_once(self):
         resolved = [self.finding("lodash", id="GHSA-x"), self.finding("lodash", id="GHSA-x")]
         self.assertEqual(self.cc.fix_pr_title(resolved),
-                         "Clap Clinic: fix 1 advisory in 1 package")
+                         "GitSwabbed: fix 1 advisory in 1 package")
 
     def test_unverified_title_claims_no_fix(self):
         resolved = [self.finding("lodash") for _ in range(4)]
         self.assertEqual(self.cc.fix_pr_title(resolved, verified=False),
-                         "Clap Clinic: update 1 package for 4 advisories")
+                         "GitSwabbed: update 1 package for 4 advisories")
 
 
 if __name__ == "__main__":

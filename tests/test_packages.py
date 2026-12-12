@@ -13,7 +13,7 @@ from unittest import mock
 # tests.test_packages), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import ClapClinicTestCase, fixture
+from helpers import GitSwabbedTestCase, fixture
 
 
 def rel(path):
@@ -22,7 +22,7 @@ def rel(path):
     return os.path.relpath(path)
 
 
-class PackageSnapshotTest(ClapClinicTestCase):
+class PackageSnapshotTest(GitSwabbedTestCase):
     def snapshot(self, name, label=None):
         return self.cc.package_snapshot(self.cc.read_report(fixture(name)), label)
 
@@ -69,7 +69,7 @@ class PackageSnapshotTest(ClapClinicTestCase):
         self.assertEqual(self.cc.package_snapshot(self.cc.read_report("nope.json")), {})
 
 
-class NewPackagesTest(ClapClinicTestCase):
+class NewPackagesTest(GitSwabbedTestCase):
     OLD = {
         "package-lock.json": [["npm", "left-pad", "1.0.0"], ["npm", "lodash", "1.2.0"]],
         "image alpine:3.19": [["Alpine:v3.19", "openssl", "3.1.4-r0"]],
@@ -134,15 +134,15 @@ class NewPackagesTest(ClapClinicTestCase):
         )
 
 
-class PackagesFileTest(ClapClinicTestCase):
+class PackagesFileTest(GitSwabbedTestCase):
     def test_packages_file_sits_next_to_the_seen_list(self):
-        self.assertEqual(self.cc.PACKAGES_FILE, os.path.join(".clap-clinic", "packages.json"))
+        self.assertEqual(self.cc.PACKAGES_FILE, os.path.join(".git-swabbed", "packages.json"))
 
     def test_no_file_loads_as_none(self):
         self.assertIsNone(self.cc.load_packages())
 
     def test_unreadable_file_loads_as_none(self):
-        os.makedirs(".clap-clinic")
+        os.makedirs(".git-swabbed")
         for content in ("not json", "[1, 2]"):
             with open(self.cc.PACKAGES_FILE, "w") as f:
                 f.write(content)
@@ -155,14 +155,14 @@ class PackagesFileTest(ClapClinicTestCase):
         self.assertEqual(self.cc.new_packages(self.cc.load_packages(), snapshot), set())
 
 
-class PackagesFileFollowsSeenFileTest(ClapClinicTestCase):
+class PackagesFileFollowsSeenFileTest(GitSwabbedTestCase):
     env = {"SEEN_FILE": "state/seen.json"}
 
     def test_packages_file_follows_a_custom_seen_file(self):
         self.assertEqual(self.cc.PACKAGES_FILE, os.path.join("state", "packages.json"))
 
 
-class ScanImagesSnapshotTest(ClapClinicTestCase):
+class ScanImagesSnapshotTest(GitSwabbedTestCase):
     env = {"IMAGES": "alpine:3.19", "OSV_SCANNER": "osv-scanner"}
 
     def fake_run(self, returncode, write_report=True):
@@ -214,7 +214,7 @@ class ScanImagesSnapshotTest(ClapClinicTestCase):
         self.assertEqual(self.scan(2, None), {})
 
 
-class MainSavesSnapshotTest(ClapClinicTestCase):
+class MainSavesSnapshotTest(GitSwabbedTestCase):
     # old.json only holds an advisory outside the lookback window, so the
     # run has no findings and no channels.
     env = {"SCAN_FILE": fixture("old.json"), "LOOKBACK_DAYS": "7"}
@@ -245,7 +245,7 @@ class MainSavesSnapshotTest(ClapClinicTestCase):
         self.assertIn("Could not save the package snapshot", out.getvalue())
 
 
-class MainSavesSnapshotWithFindingsTest(ClapClinicTestCase):
+class MainSavesSnapshotWithFindingsTest(GitSwabbedTestCase):
     # fresh.json holds an advisory inside the lookback window. No channel is
     # configured, and the network is blocked so nothing leaves the test.
     # baseline is off so the first run reports only the fresh advisory.

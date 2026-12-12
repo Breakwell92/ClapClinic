@@ -13,13 +13,13 @@ from unittest import mock
 # tests.test_push_branch), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import ClapClinicTestCase
+from helpers import GitSwabbedTestCase
 
 TOKEN = "ghp_s3cretTokenValue123"
 BASIC = base64.b64encode(f"x-access-token:{TOKEN}".encode()).decode()
 
 
-class PushBranchTest(ClapClinicTestCase):
+class PushBranchTest(GitSwabbedTestCase):
     env = {"GH_TOKEN": TOKEN, "GITHUB_REPOSITORY": "example/repo"}
 
     def push(self, returncode=0, stderr=""):
@@ -33,7 +33,7 @@ class PushBranchTest(ClapClinicTestCase):
         printed = io.StringIO()
         with mock.patch.object(self.cc.subprocess, "run", side_effect=fake_run), \
                 contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
-            result = self.cc.push_branch("clap-clinic/fix-1")
+            result = self.cc.push_branch("git-swabbed/fix-1")
         self.assertEqual(len(calls), 1)
         return calls[0], result, printed.getvalue()
 
@@ -52,7 +52,7 @@ class PushBranchTest(ClapClinicTestCase):
         self.assertNotIn("origin", argv)
         i = argv.index("push")
         self.assertEqual(argv[i + 1:], [
-            "https://github.com/example/repo.git", "HEAD:refs/heads/clap-clinic/fix-1",
+            "https://github.com/example/repo.git", "HEAD:refs/heads/git-swabbed/fix-1",
         ])
 
     def test_sends_the_token_as_an_auth_header(self):
@@ -107,11 +107,11 @@ class PushBranchTest(ClapClinicTestCase):
         os.environ["GH_TOKEN"] = ""
         with mock.patch.object(self.cc.subprocess, "run") as run:
             with self.assertRaisesRegex(RuntimeError, "github-token is empty"):
-                self.cc.push_branch("clap-clinic/fix-1")
+                self.cc.push_branch("git-swabbed/fix-1")
         run.assert_not_called()
 
 
-class GitEnvironmentTest(ClapClinicTestCase):
+class GitEnvironmentTest(GitSwabbedTestCase):
     env = {
         "GH_TOKEN": TOKEN, "GITHUB_TOKEN": "gh-2", "AI_API_KEY": "ai-key",
         "CLAUDE_CODE_OAUTH_TOKEN": "oauth", "SLACK_WEBHOOK_URL": "https://hooks.example.test/x",
@@ -152,7 +152,7 @@ class GitEnvironmentTest(ClapClinicTestCase):
         self.assertTrue(any(BASIC in arg for arg in run.call_args.args[0]))
 
 
-class GitSettingsPathsTest(ClapClinicTestCase):
+class GitSettingsPathsTest(GitSwabbedTestCase):
     def paths(self, git_dir, common_dir, **env):
         os.environ.update(env)
 

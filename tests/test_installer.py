@@ -1,4 +1,4 @@
-"""Runs installer/gh-clap-clinic with piped answers and stub git and gh, and
+"""Runs installer/gh-git-swabbed with piped answers and stub git and gh, and
 checks the files it writes: valid JSON, and workflow values that survive
 quotes, colons and backslashes. Uses the local bash: 3.2 on macOS, 5 on the
 Ubuntu CI runners, so CI also runs the installer in a bash:3.2 container and
@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-INSTALLER = os.path.join(ROOT, "installer", "gh-clap-clinic")
+INSTALLER = os.path.join(ROOT, "installer", "gh-git-swabbed")
 RUNNER = os.path.join(ROOT, "tests", "run_installer.sh")
 BASH = shutil.which("bash")
 
@@ -38,7 +38,7 @@ class InstallerTest(unittest.TestCase):
     def run_installer(self, answers, env=None):
         """Returns the workflow text and parsed config. Also sets self.gh_calls
         (the stub gh's arguments, one string per call) and self.result."""
-        out = tempfile.mkdtemp(prefix="clap-clinic-installer-")
+        out = tempfile.mkdtemp(prefix="git-swabbed-installer-")
         self.addCleanup(shutil.rmtree, out, ignore_errors=True)
         result = subprocess.run(
             [BASH, RUNNER, INSTALLER, out], input="\n".join(answers) + "\n",
@@ -49,9 +49,9 @@ class InstallerTest(unittest.TestCase):
         with open(os.path.join(out, "gh-calls")) as f:
             self.gh_calls = f.read().splitlines()
         github = os.path.join(out, "repo", ".github")
-        with open(os.path.join(github, "workflows", "clap-clinic.yml")) as f:
+        with open(os.path.join(github, "workflows", "git-swabbed.yml")) as f:
             workflow = f.read()
-        with open(os.path.join(github, "clap-clinic.json")) as f:
+        with open(os.path.join(github, "git-swabbed.json")) as f:
             config = json.load(f)
         return workflow, config
 
@@ -118,13 +118,13 @@ class InstallerTest(unittest.TestCase):
 
     def test_unusual_output_path(self):
         # The stub git must hand back any path unchanged.
-        parent = tempfile.mkdtemp(prefix="clap-clinic-installer-")
+        parent = tempfile.mkdtemp(prefix="git-swabbed-installer-")
         self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
         out = os.path.join(parent, 'we"ird $x `y`')
         result = subprocess.run([BASH, RUNNER, INSTALLER, out], input="slack\nnone\nn\nn\nn\n",
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(os.path.exists(os.path.join(out, "repo", ".github", "clap-clinic.json")))
+        self.assertTrue(os.path.exists(os.path.join(out, "repo", ".github", "git-swabbed.json")))
 
     def test_tab_inside_an_answer_is_escaped_in_json(self):
         _, config = self.run_installer(["jira", "https://x", "A\tB", "none", "n", "n", "n"])
@@ -227,7 +227,7 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
         self.assertIn("Settings > Actions > General", self.result.stdout)
 
     def test_empty_sheet_id_stops_the_installer(self):
-        out = tempfile.mkdtemp(prefix="clap-clinic-installer-")
+        out = tempfile.mkdtemp(prefix="git-swabbed-installer-")
         self.addCleanup(shutil.rmtree, out, ignore_errors=True)
         result = subprocess.run([BASH, RUNNER, INSTALLER, out],
                                 input="google-sheets\n\nSheet1\nnone\nn\nn\nn\n",

@@ -9,14 +9,14 @@ from unittest import mock
 # tests.test_claude_code), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import ClapClinicTestCase
+from helpers import GitSwabbedTestCase
 
 
 def completed(args, returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr=stderr)
 
 
-class RunClaudeInstallTest(ClapClinicTestCase):
+class RunClaudeInstallTest(GitSwabbedTestCase):
     env = {"AI_API_KEY": "test-key"}
 
     def fake_run(self, install_returncode=0):

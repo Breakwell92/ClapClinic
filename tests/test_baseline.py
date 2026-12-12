@@ -16,7 +16,7 @@ from unittest import mock
 # tests.test_baseline), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import FIXED_NOW, ClapClinicTestCase, fixture, load_clap_clinic
+from helpers import FIXED_NOW, GitSwabbedTestCase, fixture, load_git_swabbed
 
 OLD = "GHSA-old0-2022-0001"       # published 2022, far outside the lookback
 FRESH = "GHSA-fres-2026-0001"     # published yesterday
@@ -49,7 +49,7 @@ def write_report(path):
     return path
 
 
-class BaselineTestCase(ClapClinicTestCase):
+class BaselineTestCase(GitSwabbedTestCase):
     env = {"LOOKBACK_DAYS": "7", "EXPLOIT_SIGNALS": "false",
            "WEBHOOK_URL": "https://example.invalid/hook"}
 
@@ -57,14 +57,14 @@ class BaselineTestCase(ClapClinicTestCase):
         super().setUp()
         # Each load starts in a new temporary directory, so the state that
         # carries between runs lives in one that lasts the whole test.
-        self.state = tempfile.mkdtemp(prefix="clap-clinic-baseline-")
+        self.state = tempfile.mkdtemp(prefix="git-swabbed-baseline-")
         self.addCleanup(shutil.rmtree, self.state, ignore_errors=True)
         write_report(os.path.join(self.state, "osv-results.json"))
         self.reload()
 
     def reload(self, **settings):
         """Loads the module again, as a new run would, with extra settings."""
-        self.cc = load_clap_clinic(self, {
+        self.cc = load_git_swabbed(self, {
             **self.env,
             "SCAN_FILE": os.path.join(self.state, "osv-results.json"),
             "SEEN_FILE": os.path.join(self.state, "seen.json"),
@@ -104,7 +104,7 @@ class FirstRunTest(BaselineTestCase):
         # The 2022 and undated advisories are reported; withdrawn ones are not.
         self.assertEqual(reported, ALL_CURRENT)
         self.assertEqual(
-            title, "Clap Clinic: first scan, 3 existing advisories affecting this repo"
+            title, "GitSwabbed: first scan, 3 existing advisories affecting this repo"
         )
         self.assertTrue(all(f["baseline"] is True for f in payload["findings"]))
         self.assertTrue(self.snapshot_exists())
@@ -137,7 +137,7 @@ class FirstRunTest(BaselineTestCase):
         self.reload()
         code, reported, title, _ = self.run_main()
         self.assertEqual(reported, [FRESH])
-        self.assertEqual(title, "Clap Clinic: 1 new advisory affecting this repo")
+        self.assertEqual(title, "GitSwabbed: 1 new advisory affecting this repo")
 
     def test_normal_run_findings_are_not_flagged(self):
         self.run_main()
@@ -154,7 +154,7 @@ class BaselineSettingTest(BaselineTestCase):
         code, reported, title, _ = self.run_main()
         # Only the advisory inside the normal lookback.
         self.assertEqual(reported, [FRESH])
-        self.assertEqual(title, "Clap Clinic: 1 new advisory affecting this repo")
+        self.assertEqual(title, "GitSwabbed: 1 new advisory affecting this repo")
         self.assertTrue(self.snapshot_exists())
 
     def test_false_with_no_snapshot_and_nothing_fresh_reports_nothing(self):
@@ -171,7 +171,7 @@ class BaselineSettingTest(BaselineTestCase):
         code, reported, title, payload = self.run_main()
         self.assertEqual(reported, sorted([OLD, UNDATED]))
         self.assertEqual(
-            title, "Clap Clinic: baseline scan, 2 existing advisories affecting this repo"
+            title, "GitSwabbed: baseline scan, 2 existing advisories affecting this repo"
         )
         self.assertTrue(all(f["baseline"] is True for f in payload["findings"]))
 
@@ -198,7 +198,7 @@ class BaselineSettingTest(BaselineTestCase):
         self.assertIn("baseline must be 'auto', 'true' or 'false'", self.cc.CONFIG_ERRORS[0])
 
     def test_setting_can_come_from_the_config_file(self):
-        config = os.path.join(self.state, "clap-clinic.json")
+        config = os.path.join(self.state, "git-swabbed.json")
         with open(config, "w") as f:
             json.dump({"baseline": False}, f)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -313,30 +313,30 @@ class MainImageBaselineTest(BaselineTestCase):
         self.assertIn(OLD, reported)
 
 
-class BaselineTitleTest(ClapClinicTestCase):
+class BaselineTitleTest(GitSwabbedTestCase):
     env = {"GITHUB_REPOSITORY": "example/repo"}
 
     def test_one_advisory_is_singular(self):
         self.assertEqual(
             self.cc.notification_title([{"id": "A"}], "first"),
-            "Clap Clinic: first scan, 1 existing advisory affecting example/repo",
+            "GitSwabbed: first scan, 1 existing advisory affecting example/repo",
         )
 
     def test_other_counts_still_follow(self):
         self.assertEqual(
             self.cc.notification_title([{"id": "A", "malicious": True}, {"id": "B"}], "first"),
-            "Clap Clinic: first scan, 2 existing advisories affecting example/repo"
+            "GitSwabbed: first scan, 2 existing advisories affecting example/repo"
             " (1 malicious package)",
         )
 
     def test_normal_run_title_is_unchanged(self):
         self.assertEqual(
             self.cc.notification_title([{"id": "A"}]),
-            "Clap Clinic: 1 new advisory affecting example/repo",
+            "GitSwabbed: 1 new advisory affecting example/repo",
         )
 
 
-class ImageBaselineTest(ClapClinicTestCase):
+class ImageBaselineTest(GitSwabbedTestCase):
     env = {"IMAGES": "alpine:3.19", "OSV_SCANNER": "osv-scanner", "LOOKBACK_DAYS": "7"}
 
     def test_image_advisories_of_any_age_are_reported_on_a_baseline(self):

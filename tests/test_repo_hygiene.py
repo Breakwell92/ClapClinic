@@ -59,11 +59,11 @@ class RepoHygieneTest(unittest.TestCase):
 
     def test_junk_and_local_run_files_are_ignored(self):
         paths = [
-            "__pycache__/clap_clinic.cpython-312.pyc",
+            "__pycache__/git_swabbed.cpython-312.pyc",
             "tests/__pycache__/helpers.cpython-310.pyc",
-            "clap_clinic.pyc",
-            ".clap-clinic/seen.json",
-            ".clap-clinic/packages.json",
+            "git_swabbed.pyc",
+            ".git-swabbed/seen.json",
+            ".git-swabbed/packages.json",
             "osv-results.json",
             "osv-results.json.image0.json",
             "osv-results.json.after.json",
@@ -71,7 +71,7 @@ class RepoHygieneTest(unittest.TestCase):
         self.assertEqual(ignored_by_gitignore(paths), sorted(paths))
 
     def test_source_files_are_not_ignored(self):
-        paths = ["clap_clinic.py", "action.yml", "tests/fixtures/old.json",
+        paths = ["git_swabbed.py", "action.yml", "tests/fixtures/old.json",
                  "example-config.json", "README.md"]
         self.assertEqual(ignored_by_gitignore(paths), [])
 
@@ -82,7 +82,7 @@ class ParseTest(unittest.TestCase):
     def setUp(self):
         if not shutil.which("git"):
             self.skipTest("needs git")
-        self.repo = tempfile.mkdtemp(prefix="clap-clinic-hygiene-")
+        self.repo = tempfile.mkdtemp(prefix="git-swabbed-hygiene-")
         self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
         subprocess.run(["git", "init", "-q", self.repo], check=True)
         with open(os.path.join(self.repo, ".gitignore"), "w") as f:
