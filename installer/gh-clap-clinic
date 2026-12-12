@@ -9,6 +9,10 @@
 #
 # It writes .github/workflows/clap-clinic.yml and a starter
 # .github/clap-clinic.json, then offers to set the secrets it needs.
+#
+# Runs on bash 3.2 (macOS): no bash 4 features, and every array that can be
+# empty is expanded as ${arr[@]+"${arr[@]}"}, since bash 3.2 with set -u
+# treats an empty "${arr[@]}" as unbound.
 set -euo pipefail
 
 # Where the action itself is published. Change this before publishing.
@@ -19,11 +23,25 @@ die() { echo "Error: $*" >&2; exit 1; }
 ask() { # ask "Question" "default"
   local answer
   read -r -p "$1${2:+ [$2]}: " answer || true
-  echo "${answer:-${2:-}}"
+  # printf, not echo, so an answer such as -n or -e is kept as typed.
+  printf '%s\n' "${answer:-${2:-}}"
 }
 
 confirm() { # confirm "Question" "y|n"
   case "$(ask "$1 (y/n)" "${2:-n}")" in y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
+}
+
+yaml_str() { # yaml_str "value": a single-quoted YAML scalar
+  # YAML allows no control characters (an arrow key pressed while typing
+  # adds an ESC), so drop them, tabs included.
+  printf "'%s'" "$(printf '%s' "$1" | tr -d '\000-\037\177' | sed "s/'/''/g")"
+}
+
+json_str() { # json_str "value": a JSON string
+  # Escape \ and " and turn a tab into \t; drop other control characters,
+  # which a typed answer should not contain.
+  printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' \
+    | sed "s/$(printf '\t')/\\\\t/g" | tr -d '\000-\010\013-\037\177')"
 }
 
 [ "${1:-}" = "init" ] || { echo "Usage: gh clap-clinic init [--force]"; exit 1; }
@@ -49,7 +67,7 @@ permissions=("contents: read")
 channels=$(ask "Notification channels, comma separated (slack, jira, email, webhook, github-issue)" "slack")
 notify_json=""
 IFS=',' read -ra chosen <<< "$channels"
-for channel in "${chosen[@]}"; do
+for channel in ${chosen[@]+"${chosen[@]}"}; do
   channel=$(echo "$channel" | tr -d '[:space:]')
   case "$channel" in
     slack)
@@ -57,17 +75,17 @@ for channel in "${chosen[@]}"; do
       secrets+=("SLACK_WEBHOOK_URL")
       ;;
     jira)
-      inputs+=("jira-base-url: $(ask "Jira address" "https://your-company.atlassian.net")")
+      inputs+=("jira-base-url: $(yaml_str "$(ask "Jira address" "https://your-company.atlassian.net")")")
       inputs+=('jira-email: ${{ secrets.JIRA_EMAIL }}')
       inputs+=('jira-api-token: ${{ secrets.JIRA_API_TOKEN }}')
-      settings+=("\"jira-project-key\": \"$(ask "Jira project key" "SEC")\"")
+      settings+=("\"jira-project-key\": $(json_str "$(ask "Jira project key" "SEC")")")
       secrets+=("JIRA_EMAIL" "JIRA_API_TOKEN")
       ;;
     email)
-      inputs+=("smtp-host: $(ask "SMTP server" "smtp.example.com")")
+      inputs+=("smtp-host: $(yaml_str "$(ask "SMTP server" "smtp.example.com")")")
       inputs+=('smtp-username: ${{ secrets.SMTP_USERNAME }}')
       inputs+=('smtp-password: ${{ secrets.SMTP_PASSWORD }}')
-      settings+=("\"email-to\": \"$(ask "Send alerts to" "security@example.com")\"")
+      settings+=("\"email-to\": $(json_str "$(ask "Send alerts to" "security@example.com")")")
       secrets+=("SMTP_USERNAME" "SMTP_PASSWORD")
       ;;
     webhook)
@@ -90,7 +108,7 @@ case "$ai" in
   none) ;;
   anthropic | openai | gemini)
     settings+=("\"ai-provider\": \"$ai\"")
-    settings+=("\"ai-model\": \"$(ask "Model name to use")\"")
+    settings+=("\"ai-model\": $(json_str "$(ask "Model name to use")")")
     inputs+=('ai-api-key: ${{ secrets.CLAP_CLINIC_AI_API_KEY }}')
     secrets+=("CLAP_CLINIC_AI_API_KEY")
     ;;
@@ -110,7 +128,7 @@ esac
 # ---- Extras
 if confirm "Open pull requests that update affected npm and Composer dependencies?" "n"; then
   settings+=('"create-pr": true')
-  permissions=("contents: write" "pull-requests: write" "${permissions[@]:1}")
+  permissions=("contents: write" "pull-requests: write" ${permissions[@]+"${permissions[@]:1}"})
 fi
 if confirm "Add a ready-made prompt for a coding agent to each notification?" "n"; then
   settings+=('"agent-prompt": true')
@@ -151,19 +169,17 @@ jobs:
 EOF
   if [ ${#inputs[@]} -gt 0 ]; then
     echo "        with:"
-    printf '          %s\n' "${inputs[@]}"
+    printf '          %s\n' ${inputs[@]+"${inputs[@]}"}
   fi
 } > "$workflow"
 
 {
   echo "{"
-  echo '  "lookback-days": 7'"${settings:+,}"
-  for i in "${!settings[@]}"; do
-    comma=","
-    [ "$i" -eq $((${#settings[@]} - 1)) ] && comma=""
-    echo "  ${settings[$i]}$comma"
+  printf '  "lookback-days": 7'
+  for entry in ${settings[@]+"${settings[@]}"}; do
+    printf ',\n  %s' "$entry"
   done
-  echo "}"
+  printf '\n}\n'
 } > "$config"
 
 echo
@@ -174,9 +190,9 @@ echo "Wrote ${config#"$root"/}"
 if [ ${#secrets[@]} -gt 0 ]; then
   echo
   echo "This setup needs these repository secrets:"
-  printf '  %s\n' "${secrets[@]}"
+  printf '  %s\n' ${secrets[@]+"${secrets[@]}"}
   if confirm "Set them now? You will be asked for each value, and it is not shown or stored locally" "y"; then
-    for name in "${secrets[@]}"; do
+    for name in ${secrets[@]+"${secrets[@]}"}; do
       echo "Enter the value for $name:"
       gh secret set "$name"
     done

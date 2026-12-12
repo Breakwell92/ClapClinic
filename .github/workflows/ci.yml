@@ -55,6 +55,10 @@ jobs:
     name: Installer syntax under bash 3.2
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      BASH32_IMAGE: bash:3.2@sha256:c96e207d53f6a1cd1758e53319fb534940b0715547f0db50b498e36db743015a
+      ACTIONLINT_VERSION: "1.7.12"
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,10 +66,40 @@ jobs:
       - name: bash -n in bash:3.2
         # bash:3.2 has no Node, so run it with docker rather than as a job
         # container (actions/checkout needs Node). Image pinned by digest.
+        run: docker run --rm -v "$PWD:/src:ro" "$BASH32_IMAGE" bash -n /src/installer/gh-clap-clinic
+      - name: Run the installer in bash:3.2 with piped answers
+        # Stub git and gh (tests/run_installer.sh). "slack" is the plain
+        # case; "tricky" puts quotes, colons, a backslash and a # in answers;
+        # "empty" chooses no channel, so every list the installer expands is
+        # empty (bash 3.2 with set -u aborted on that).
         run: |
-          docker run --rm -v "$PWD:/src:ro" \
-            bash:3.2@sha256:c96e207d53f6a1cd1758e53319fb534940b0715547f0db50b498e36db743015a \
-            bash -n /src/installer/gh-clap-clinic
+          gen="$RUNNER_TEMP/installer"
+          mkdir -p "$gen"
+          printf 'slack\nnone\nn\nn\nn\n' > "$gen/slack.txt"
+          printf ',\nnone\nn\nn\n' > "$gen/empty.txt"
+          printf '%s\n' 'jira, email' "https://x.atlassian.net/a\"b: c'd" 'K"E: Y\Z' \
+            'smtp: "x" # not a comment' 'a"b:c@example.com' anthropic 'm"o: d\el' y y n \
+            > "$gen/tricky.txt"
+          for run in slack tricky empty; do
+            docker run --rm -i -v "$PWD:/src:ro" -v "$gen:/out" "$BASH32_IMAGE" \
+              bash /src/tests/run_installer.sh /src/installer/gh-clap-clinic "/out/$run" \
+              < "$gen/$run.txt"
+            python3 -c 'import json, sys; print(json.load(open(sys.argv[1])))' \
+              "$gen/$run/repo/.github/clap-clinic.json"
+          done
+      - name: Install actionlint (checksum verified)
+        run: |
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tarball}"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
+      - name: actionlint the generated workflows
+        run: |
+          for run in slack tricky empty; do
+            (cd "$RUNNER_TEMP/installer/$run/repo" &&
+              "$RUNNER_TEMP/actionlint" -no-color .github/workflows/clap-clinic.yml)
+          done
 
   workflow-lint:
     name: actionlint examples and action.yml parse
