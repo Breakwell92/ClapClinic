@@ -1270,6 +1270,16 @@ def git_settings_state(paths):
     return state
 
 
+def fix_pr_title(resolved):
+    """Title for a fix pull request: the advisories it clears, and the
+    packages it updates (a package in two lockfiles counts twice, as it is
+    updated in each)."""
+    advisories = len(resolved)
+    packages = len({(f["lockfile"], f["package"]) for f in resolved})
+    return (f"Clap Clinic: fix {advisories} advisor{'y' if advisories == 1 else 'ies'} "
+            f"in {packages} package{'' if packages == 1 else 's'}")
+
+
 def create_fix_pr(findings, triage):
     """Updates the affected lockfiles, optionally lets Claude Code fix what
     that could not, and opens a pull request. Returns its URL, or None if
@@ -1417,10 +1427,9 @@ def create_fix_pr(findings, triage):
         "git commit",
     )
     must(push_branch(branch), "git push")
-    count = len(resolved)
     cmd = [
         "gh", "pr", "create", "--head", branch,
-        "--title", f"Clap Clinic: update {count} vulnerable dependenc{'y' if count == 1 else 'ies'}",
+        "--title", fix_pr_title(resolved),
         "--body", "\n\n".join(body),
     ]
     if base and base != "HEAD":

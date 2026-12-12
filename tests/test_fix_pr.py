@@ -106,7 +106,7 @@ class CreateFixPrTest(FixPrTestCase):
         self.assertIn("openssl (image alpine:3.19)", not_fixed)
         self.assertEqual(self.lock_finding.get("status"), "fix pull request opened")
         self.assertNotEqual(self.image_finding.get("status"), "fix pull request opened")
-        self.assertEqual(self.title(), "Clap Clinic: update 1 vulnerable dependency")
+        self.assertEqual(self.title(), "Clap Clinic: fix 1 advisory in 1 package")
         self.assertEqual(self.updates, [{"package-lock.json": {"left-pad"}}])
 
     def test_branch_is_pushed_with_the_token_not_to_origin(self):
@@ -270,6 +270,32 @@ class AiFixLimitTest(FixPrTestCase):
         self.assertIn('"GHSA-0000"', prompts[0])
         self.assertIn(f'"GHSA-{limit - 1:04d}"', prompts[0])
         self.assertNotIn(f'"GHSA-{limit:04d}"', prompts[0])
+
+
+
+class FixPrTitleTest(ClapClinicTestCase):
+    def finding(self, package, lockfile="package-lock.json"):
+        return {"package": package, "lockfile": lockfile}
+
+    def test_one_advisory_in_one_package(self):
+        self.assertEqual(self.cc.fix_pr_title([self.finding("lodash")]),
+                         "Clap Clinic: fix 1 advisory in 1 package")
+
+    def test_advisories_are_counted_apart_from_packages(self):
+        # Sandbox PR #1: 17 advisories, but only lodash and guzzle changed.
+        resolved = ([self.finding("lodash")] * 4
+                    + [self.finding("guzzlehttp/guzzle", "composer.lock")] * 13)
+        self.assertEqual(self.cc.fix_pr_title(resolved),
+                         "Clap Clinic: fix 17 advisories in 2 packages")
+
+    def test_several_advisories_in_one_package(self):
+        self.assertEqual(self.cc.fix_pr_title([self.finding("axios")] * 3),
+                         "Clap Clinic: fix 3 advisories in 1 package")
+
+    def test_a_package_in_two_lockfiles_counts_once_per_lockfile(self):
+        resolved = [self.finding("lodash"), self.finding("lodash", "web/package-lock.json")]
+        self.assertEqual(self.cc.fix_pr_title(resolved),
+                         "Clap Clinic: fix 2 advisories in 2 packages")
 
 
 if __name__ == "__main__":
