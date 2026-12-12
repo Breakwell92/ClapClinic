@@ -168,7 +168,11 @@ def package_snapshot(report, label=None):
         entries = snapshot.setdefault(source, set())
         for pkg in result.get("packages") or []:
             info = pkg.get("package") or {}
-            entries.add((info.get("ecosystem", ""), info.get("name", "?"), info.get("version", "?")))
+            entries.add((
+                str(info.get("ecosystem") or ""),
+                str(info.get("name") or "?"),
+                str(info.get("version") or "?"),
+            ))
     return {source: [list(e) for e in sorted(entries)] for source, entries in snapshot.items()}
 
 
@@ -199,6 +203,7 @@ def new_packages(old, current):
         before = {
             tuple(e) for e in (old.get(source) or [])
             if isinstance(e, (list, tuple)) and len(e) == 3
+            and all(isinstance(part, str) for part in e)
         }
         for ecosystem, name, version in entries:
             if (ecosystem, name, version) not in before:
@@ -297,14 +302,17 @@ def scan_images(seen, packages=None, old_packages=None):
             capture_output=True, text=True,
         )
         label = f"image {image}"
-        if result.returncode not in (0, 1):
+        scanned = result.returncode in (0, 1)
+        if not scanned:
             print(f"::warning::Could not scan image {image}: {result.stderr.strip()[-300:]}")
-            if packages is not None and label in (old_packages or {}):
-                packages[label] = old_packages[label]
-            continue
         if packages is not None:
-            packages.update(package_snapshot(read_report(out), label))
-        findings += load_findings(seen, out, label)
+            report = read_report(out) if scanned else None
+            if report is not None:
+                packages.update(package_snapshot(report, label))
+            elif label in (old_packages or {}):
+                packages[label] = old_packages[label]
+        if scanned:
+            findings += load_findings(seen, out, label)
     return findings
 
 
@@ -1093,9 +1101,17 @@ def main():
     seen = load_seen()
     # osv-scanner writes no report when it finds no lockfiles, which leaves
     # an empty snapshot for the repo's own lockfiles.
-    packages = package_snapshot(read_report(SCAN_FILE))
+    try:
+        packages = package_snapshot(read_report(SCAN_FILE))
+    except Exception as e:  # the snapshot must never stop an alert going out
+        print(f"::warning::Could not build the package snapshot: {e}")
+        packages = None
     findings = load_findings(seen) + scan_images(seen, packages, load_packages())
-    save_packages(packages)
+    if packages is not None:
+        try:
+            save_packages(packages)
+        except Exception as e:
+            print(f"::warning::Could not save the package snapshot: {e}")
     set_output("findings-count", len(findings))
     if not findings:
         print(f"No new advisories in the last {LOOKBACK_DAYS} day(s) affect {REPO}.")

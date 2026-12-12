@@ -52,6 +52,19 @@ class PackageSnapshotTest(ClapClinicTestCase):
             {rel("/w/package-lock.json"): [["npm", "a", "1.0.0"], ["npm", "b", "2.0.0"]]},
         )
 
+    def test_missing_fields_do_not_break_sorting(self):
+        report = {"results": [{
+            "source": {"path": "/w/package-lock.json"},
+            "packages": [
+                {"package": {"ecosystem": "npm", "name": "a", "version": None}},
+                {"package": {"ecosystem": "npm", "name": "a", "version": "1.0.0"}},
+            ],
+        }]}
+        self.assertEqual(
+            self.cc.package_snapshot(report),
+            {rel("/w/package-lock.json"): [["npm", "a", "1.0.0"], ["npm", "a", "?"]]},
+        )
+
     def test_missing_report_gives_an_empty_snapshot(self):
         self.assertEqual(self.cc.package_snapshot(self.cc.read_report("nope.json")), {})
 
@@ -110,7 +123,10 @@ class NewPackagesTest(ClapClinicTestCase):
         self.assertIsNone(self.cc.new_packages(None, self.current()))
 
     def test_malformed_old_entries_are_ignored(self):
-        old = {"package-lock.json": [["npm", "left-pad"], "lodash", ["npm", "lodash", "1.2.0"]]}
+        old = {"package-lock.json": [
+            ["npm", "left-pad"], "lodash", ["npm", ["left-pad"], "1.0.0"],
+            ["npm", "lodash", "1.2.0"],
+        ]}
         current = {"package-lock.json": [["npm", "left-pad", "1.0.0"], ["npm", "lodash", "1.2.0"]]}
         self.assertEqual(
             self.cc.new_packages(old, current),
@@ -149,16 +165,17 @@ class PackagesFileFollowsSeenFileTest(ClapClinicTestCase):
 class ScanImagesSnapshotTest(ClapClinicTestCase):
     env = {"IMAGES": "alpine:3.19", "OSV_SCANNER": "osv-scanner"}
 
-    def fake_run(self, returncode):
+    def fake_run(self, returncode, write_report=True):
         def run(cmd, **kwargs):
-            if returncode in (0, 1):
+            if write_report:
                 shutil.copy(fixture("image.json"), cmd[cmd.index("--output") + 1])
             return subprocess.CompletedProcess(cmd, returncode, "", "pull failed")
         return run
 
-    def scan(self, returncode, old):
+    def scan(self, returncode, old, write_report=True):
         packages = {}
-        with mock.patch.object(self.cc.subprocess, "run", self.fake_run(returncode)), \
+        run = self.fake_run(returncode, write_report)
+        with mock.patch.object(self.cc.subprocess, "run", run), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.cc.scan_images({}, packages, old)
         return packages
@@ -170,8 +187,13 @@ class ScanImagesSnapshotTest(ClapClinicTestCase):
         )
 
     def test_failed_image_scan_keeps_the_old_entry(self):
+        # The fake scanner still writes a report, which must be ignored.
         old = {"image alpine:3.19": [["Alpine:v3.19", "openssl", "3.1.0-r0"]]}
         self.assertEqual(self.scan(2, old), old)
+
+    def test_unreadable_image_report_keeps_the_old_entry(self):
+        old = {"image alpine:3.19": [["Alpine:v3.19", "openssl", "3.1.0-r0"]]}
+        self.assertEqual(self.scan(1, old, write_report=False), old)
 
     def test_failed_image_scan_without_an_old_entry_adds_nothing(self):
         self.assertEqual(self.scan(2, None), {})
@@ -197,6 +219,34 @@ class MainSavesSnapshotTest(ClapClinicTestCase):
         self.cc.save_packages({"package-lock.json": [["npm", "left-pad", "1.0.0"]]})
         self.run_main()
         self.assertNotIn("package-lock.json", self.cc.load_packages())
+
+    def test_unwritable_snapshot_does_not_stop_the_run(self):
+        with open("blocker", "w") as f:
+            f.write("a file, so no folder can be made here")
+        self.cc.PACKAGES_FILE = os.path.join("blocker", "packages.json")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.cc.main(), 0)
+        self.assertIn("Could not save the package snapshot", out.getvalue())
+
+
+class MainSavesSnapshotWithFindingsTest(ClapClinicTestCase):
+    # fresh.json holds an advisory inside the lookback window. No channel is
+    # configured, and the network is blocked so nothing leaves the test.
+    env = {"SCAN_FILE": fixture("fresh.json"), "LOOKBACK_DAYS": "7", "EXPLOIT_SIGNALS": "false"}
+
+    def test_snapshot_is_saved_on_a_run_with_findings(self):
+        out = io.StringIO()
+        blocked = mock.patch.object(
+            self.cc.urllib.request, "urlopen", side_effect=AssertionError("network used")
+        )
+        with blocked, contextlib.redirect_stdout(out):
+            self.assertEqual(self.cc.main(), 0)
+        self.assertIn("1 new advisory", out.getvalue())
+        self.assertEqual(
+            self.cc.load_packages(),
+            {rel("/github/workspace/package-lock.json"): [["npm", "left-pad", "1.0.0"]]},
+        )
 
 
 if __name__ == "__main__":
