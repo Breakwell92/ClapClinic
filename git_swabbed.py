@@ -4,8 +4,9 @@
 Reads an osv-scanner JSON report for this repo, keeps only advisories published
 in the last LOOKBACK_DAYS that have not been reported before, asks an LLM to
 triage them, and sends the result to Slack, Jira and/or email.
-Standard library only. Configured entirely through environment variables,
-which action.yml fills in from the action's inputs.
+Standard library only, apart from the bundled PyYAML (vendor/) that reads the
+config file. Configured through environment variables, which action.yml fills
+in from the action's inputs, and .github/git-swabbed.yml.
 """
 import base64
 import gzip
@@ -34,75 +35,276 @@ def env(name, default=""):
 
 
 # ------------------------------------------------------------- config file --
-# Non-sensitive settings can live in a JSON file in the repo, using the same
-# names as the action's inputs. An input passed to the action always wins.
+# Non-sensitive settings can live in a YAML file in the repo, grouped by
+# service. An input passed to the action always wins.
 
-# Never accepted from the file: credentials, the addresses those credentials
-# are sent to, and settings the action needs before this script runs.
-INPUT_ONLY = {
-    "ai-api-key", "claude-code-oauth-token", "github-token", "slack-webhook-url",
-    "webhook-url", "webhook-auth-header", "jira-api-token", "smtp-password",
-    "google-service-account-json", "ai-base-url", "jira-base-url", "smtp-host",
-    "repository", "scan-path", "osv-scanner-version", "config-file",
+# Where each action input goes in the file: (section, key, input). Section
+# None is the top level. Inside a section the service's prefix is dropped:
+# slack.mention is the slack-mention input. Inputs marked False are never
+# accepted from the file: credentials, the addresses those credentials are
+# sent to, and settings the action needs before this script runs. A test
+# checks this covers every input in action.yml exactly once.
+CONFIG_LAYOUT = [
+    (None, "notify", "notify", True),
+    (None, "agent-prompt", "agent-prompt", True),
+    (None, "github-token", "github-token", False),
+    (None, "repository", "repository", False),
+    (None, "config-file", "config-file", False),
+    ("scanning", "lookback-days", "lookback-days", True),
+    ("scanning", "new-dependency-check", "new-dependency-check", True),
+    ("scanning", "new-dependency-lookback", "new-dependency-lookback", True),
+    ("scanning", "baseline", "baseline", True),
+    ("scanning", "images", "images", True),
+    ("scanning", "exploit-signals", "exploit-signals", True),
+    ("scanning", "fail-on-findings", "fail-on-findings", True),
+    ("scanning", "scan-path", "scan-path", False),
+    ("scanning", "osv-scanner-version", "osv-scanner-version", False),
+    ("ai", "provider", "ai-provider", True),
+    ("ai", "model", "ai-model", True),
+    ("ai", "code-context", "ai-code-context", True),
+    ("ai", "api-key", "ai-api-key", False),
+    ("ai", "claude-code-oauth-token", "claude-code-oauth-token", False),
+    ("ai", "base-url", "ai-base-url", False),
+    ("fixes", "create-pr", "create-pr", True),
+    ("fixes", "ai-fix", "ai-fix", True),
+    ("fixes", "ai-fix-allowed-tools", "ai-fix-allowed-tools", True),
+    ("slack", "mention", "slack-mention", True),
+    ("slack", "max-length", "slack-max-length", True),
+    ("slack", "webhook-url", "slack-webhook-url", False),
+    ("jira", "project-key", "jira-project-key", True),
+    ("jira", "issue-type", "jira-issue-type", True),
+    ("jira", "assignee-account-id", "jira-assignee-account-id", True),
+    ("jira", "labels", "jira-labels", True),
+    ("jira", "email", "jira-email", True),
+    ("jira", "base-url", "jira-base-url", False),
+    ("jira", "api-token", "jira-api-token", False),
+    ("email", "to", "email-to", True),
+    ("email", "from", "email-from", True),
+    ("email", "smtp-port", "smtp-port", True),
+    ("email", "smtp-username", "smtp-username", True),
+    ("email", "smtp-host", "smtp-host", False),
+    ("email", "smtp-password", "smtp-password", False),
     # Decides whether the SMTP password crosses the network in the clear.
-    "smtp-tls",
-}
-FILE_SETTINGS = {
-    "lookback-days", "images", "fail-on-findings", "exploit-signals", "ai-provider", "ai-model",
-    "ai-code-context", "create-pr", "ai-fix", "ai-fix-allowed-tools", "agent-prompt", "notify",
-    "slack-mention", "slack-max-length", "jira-project-key", "jira-issue-type", "jira-assignee-account-id",
-    "jira-labels", "jira-email", "smtp-port", "smtp-username", "email-from", "email-to",
-    "issue-assignees", "issue-labels", "issue-mention", "google-sheets-id",
-    "google-sheets-tab", "new-dependency-check", "new-dependency-lookback", "baseline",
-    "upload-sarif",
-}
+    ("email", "smtp-tls", "smtp-tls", False),
+    ("github-issue", "assignees", "issue-assignees", True),
+    ("github-issue", "labels", "issue-labels", True),
+    ("github-issue", "mention", "issue-mention", True),
+    ("webhook", "url", "webhook-url", False),
+    ("webhook", "auth-header", "webhook-auth-header", False),
+    ("google-sheets", "id", "google-sheets-id", True),
+    ("google-sheets", "tab", "google-sheets-tab", True),
+    ("google-sheets", "service-account-json", "google-service-account-json", False),
+    ("security-tab", "upload-sarif", "upload-sarif", True),
+]
+FILE_SETTINGS = {name for _, _, name, allowed in CONFIG_LAYOUT if allowed}
+INPUT_ONLY = {name for _, _, name, allowed in CONFIG_LAYOUT if not allowed}
+CONFIG_SECTIONS = {section for section, _, _, _ in CONFIG_LAYOUT if section}
 CONFIG_ERRORS = []
 
+CONFIG_DEFAULT = ".github/git-swabbed.yml"
 
-CONFIG_DEFAULT = ".github/git-swabbed.json"
-CONFIG_OLD = ".github/clap-clinic.json"  # before the rename from Clap Clinic
+
+def config_key(name):
+    """Where the input name goes in the config file, such as slack.mention."""
+    for section, key, input_, _ in CONFIG_LAYOUT:
+        if input_ == name:
+            return f"{section}.{key}" if section else key
+    return name
+
+
+def yaml_loader():
+    """A safe YAML loader from the bundled PyYAML (vendor/), imported only
+    when there is a config file. Only true/false and null are read as
+    anything but text: YAML 1.1 would turn a Jira key of NO into false, 0123
+    into 83 and 1:30 into 90, and every setting ends up as text anyway."""
+    vendor = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor")
+    if vendor not in sys.path:
+        sys.path.insert(0, vendor)
+    import yaml
+
+    class Loader(yaml.SafeLoader):
+        yaml_implicit_resolvers = {}
+
+        def construct_mapping(self, node, deep=False):
+            # PyYAML keeps the last of a repeated key, so a second slack:
+            # block would quietly drop the first one's settings.
+            seen = set()
+            for key_node, _ in node.value:
+                key = self.construct_object(key_node, deep=deep)
+                try:
+                    repeated = key in seen
+                    seen.add(key)
+                except TypeError:  # an unhashable key; the parent reports it
+                    continue
+                if repeated:
+                    raise yaml.constructor.ConstructorError(
+                        None, None, f"'{key}' is set more than once", key_node.start_mark)
+            return super().construct_mapping(node, deep=deep)
+
+    Loader.add_implicit_resolver(
+        "tag:yaml.org,2002:bool", re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
+        list("tTfF"))
+    Loader.add_implicit_resolver(
+        "tag:yaml.org,2002:null", re.compile(r"^(?:~|null|Null|NULL|)$"), ["~", "n", "N", ""])
+    return yaml, Loader
+
+
+# Inputs that are on or off. In the file they take true or false, so a
+# "yes" that would quietly leave them off is an error instead.
+BOOLEAN_INPUTS = {
+    "agent-prompt", "new-dependency-check", "exploit-signals", "fail-on-findings",
+    "ai-code-context", "create-pr", "ai-fix", "upload-sarif",
+}
+
+
+def config_value(value):
+    """A setting's value as the text an input would hold, or raises
+    ValueError. A list becomes comma separated, like a list input."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        if any(isinstance(item, (list, dict)) or item is None for item in value):
+            raise ValueError("a list here can only hold single values")
+        return ",".join(config_value(item) for item in value)
+    if isinstance(value, dict):
+        raise ValueError("expected a single value or a list, not a section")
+    # Only an explicit tag (!!binary, !!set, !!int...) gets here.
+    raise ValueError("expected text, true or false, or a list, not a tagged value")
+
+
+def yaml_error(path, e):
+    """One line for a YAML error, with the line and column it was found at."""
+    problem = getattr(e, "problem", None)
+    mark = getattr(e, "problem_mark", None)
+    if not problem:
+        return f"{path} is not valid YAML: {' '.join(str(e).split())}"
+    where = f", line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+    if problem.startswith("could not determine a constructor for the tag"):
+        tag = problem.split("tag", 1)[1].strip().replace("tag:yaml.org,2002:", "!!")
+        return f"{path}{where}: unsupported tag {tag}; write plain values"
+    if problem.endswith("is set more than once"):
+        return f"{path}{where}: {problem}; keep one"
+    context = getattr(e, "context", None)
+    text = f"{context}, {problem}" if context else problem
+    start = getattr(e, "context_mark", None)
+    if start and mark and start.line != mark.line:  # an unclosed quote is found at the end
+        text += f" (started at line {start.line + 1})"
+    return f"{path}{where}: not valid YAML: {' '.join(text.split())}"
 
 
 def load_config_file():
     path = env("CONFIG_FILE", CONFIG_DEFAULT)
-    # Repos set up before the rename keep their config file under the old
-    # name: read it when the new one is not there.
-    if path == CONFIG_DEFAULT and not os.path.isfile(path) and os.path.isfile(CONFIG_OLD):
-        path = CONFIG_OLD
     if path.lower() == "none" or not os.path.isfile(path):
         return
+    yaml, Loader = yaml_loader()
     try:
-        with open(path) as f:
-            config = json.load(f)
-        if not isinstance(config, dict):
-            raise ValueError("the top level must be an object")
-    except (OSError, ValueError) as e:
+        with open(path, encoding="utf-8") as f:
+            config = yaml.load(f, Loader=Loader)
+    except (OSError, UnicodeDecodeError) as e:
         CONFIG_ERRORS.append(f"Could not read {path}: {e}")
         return
+    except yaml.YAMLError as e:
+        CONFIG_ERRORS.append(yaml_error(path, e))
+        return
+    except RecursionError:
+        CONFIG_ERRORS.append(f"{path} is nested too deeply to read")
+        return
+    if config is None:
+        config = {}
+    if not isinstance(config, dict):
+        CONFIG_ERRORS.append(f"{path}: the top level must be settings (key: value), not a list or a value")
+        return
+    layout = {(section, key): (name, allowed) for section, key, name, allowed in CONFIG_LAYOUT}
+    by_key = {}  # key -> the dotted places it does go, for hints
+    for section, key, _, _ in CONFIG_LAYOUT:
+        by_key.setdefault(key, []).append(f"{section}.{key}" if section else key)
+    by_input = {name: config_key(name) for _, _, name, _ in CONFIG_LAYOUT}
+    input_only = {name for _, _, name, allowed in CONFIG_LAYOUT if not allowed}
+
+    def refused(dotted, name):
+        return (f"{path}: '{dotted}' cannot be set in the config file; pass {name} to the "
+                "action from a secret or variable instead")
+
+    def unknown(dotted, key):
+        if key in input_only:  # a credential by its input name: say no straight away
+            return refused(dotted, key)
+        places = by_key.get(key, [])
+        hint = by_input.get(key) or (places[0] if len(places) == 1 else None)
+        return (f"{path}: unknown setting '{dotted}'"
+                + (f" (did you mean '{hint}'?)" if hint and hint != dotted else ""))
+
+    def name_of(key, where):
+        if isinstance(key, str):
+            return key
+        CONFIG_ERRORS.append(f"{path}: {where}a setting name must be text, not {key!r}")
+        return None
+
+    entries = []
     for key, value in config.items():
-        if key in INPUT_ONLY:
-            CONFIG_ERRORS.append(
-                f"{path}: '{key}' cannot be set in the config file; pass it to the "
-                "action from a secret or variable instead"
-            )
+        key = name_of(key, "")
+        if key is None:
             continue
-        if key not in FILE_SETTINGS:
-            CONFIG_ERRORS.append(f"{path}: unknown setting '{key}'")
+        if key in CONFIG_SECTIONS:
+            if value is None:
+                continue
+            if not isinstance(value, dict):
+                CONFIG_ERRORS.append(
+                    f"{path}: '{key}' is a section; put its settings under it, indented")
+                continue
+            for k, v in value.items():
+                k = name_of(k, f"in '{key}', ")
+                if k is not None:
+                    entries.append((key, k, v))
+        else:
+            entries.append((None, key, value))
+    for section, key, value in entries:
+        dotted = f"{section}.{key}" if section else key
+        if (section, key) not in layout:
+            CONFIG_ERRORS.append(unknown(dotted, key))
             continue
-        if isinstance(value, bool):
-            value = "true" if value else "false"
-        elif isinstance(value, list):
-            value = ",".join(str(item) for item in value)
-        var = key.upper().replace("-", "_")
+        name, allowed = layout[(section, key)]
+        if not allowed:
+            CONFIG_ERRORS.append(refused(dotted, name))
+            continue
+        if value is None:
+            continue
+        if name in BOOLEAN_INPUTS and not isinstance(value, bool):
+            CONFIG_ERRORS.append(f"{path}: '{dotted}' must be true or false, not '{value}'")
+            continue
+        try:
+            value = config_value(value)
+        except ValueError as e:
+            CONFIG_ERRORS.append(f"{path}: '{dotted}': {e}")
+            continue
+        var = name.upper().replace("-", "_")
         if not env(var):
-            os.environ[var] = str(value)
+            os.environ[var] = value
     print(f"Loaded settings from {path}")
 
 
 load_config_file()
 
 NOW = datetime.now(timezone.utc)
-LOOKBACK_DAYS = int(env("LOOKBACK_DAYS", "7"))
+
+
+def lookback_days():
+    value = env("LOOKBACK_DAYS", "7")
+    try:
+        days = int(value)
+        if days < 0:
+            raise ValueError
+        return days
+    except ValueError:
+        CONFIG_ERRORS.append(
+            f"lookback-days ({config_key('lookback-days')} in the config file) must be a "
+            f"whole number of days, not '{value}'; using 7"
+        )
+        return 7
+
+
+LOOKBACK_DAYS = lookback_days()
 
 
 def new_dependency_lookback():
@@ -1334,7 +1536,7 @@ def select_channels():
         missing = [v for v in CHANNELS[name][0] if not env(v)]
         if missing:
             names = [input_name(v) for v in missing]
-            filable = [n for n in names if n in FILE_SETTINGS]
+            filable = [config_key(n) for n in names if n in FILE_SETTINGS]
             errors.append(
                 f"Channel '{name}' is selected but these settings are not set: "
                 f"{', '.join(names)}. Set them as action inputs"

@@ -1,6 +1,7 @@
 """Clap Clinic was renamed GitSwabbed in v1.1.0. Repos set up before the
-rename keep working on @v1: their config file, their list of advisories
-already reported, and the values other systems match on."""
+rename keep working on @v1: their list of advisories already reported, and
+the values other systems match on. (Their JSON config file no longer is: see
+OldConfigFileTest.)"""
 import json
 import os
 import re
@@ -23,35 +24,31 @@ def write(path, text):
 
 
 class OldConfigFileTest(unittest.TestCase):
+    """DEV-213: the config file is YAML now, and the JSON files of earlier
+    versions (with either name) are no longer read: there were no installs
+    to keep working."""
     def load(self, files):
         cc = load_git_swabbed(self)  # runs in an empty temporary directory
-        for path, settings in files.items():
-            write(path, json.dumps(settings))
+        for path, text in files.items():
+            write(path, text)
         os.environ.pop("LOOKBACK_DAYS", None)
         os.environ["CONFIG_FILE"] = cc.CONFIG_DEFAULT
         cc.load_config_file()
         return cc
 
-    def test_the_old_file_is_read_when_the_new_one_is_missing(self):
-        self.load({".github/clap-clinic.json": {"lookback-days": 9}})
-        self.assertEqual(os.environ.get("LOOKBACK_DAYS"), "9")
-
-    def test_the_new_file_wins_when_both_exist(self):
-        self.load({".github/clap-clinic.json": {"lookback-days": 9},
-                   ".github/git-swabbed.json": {"lookback-days": 4}})
-        self.assertEqual(os.environ.get("LOOKBACK_DAYS"), "4")
-
-    def test_a_config_file_named_on_purpose_is_not_replaced(self):
-        cc = load_git_swabbed(self)
-        write(".github/clap-clinic.json", json.dumps({"lookback-days": 9}))
-        os.environ.pop("LOOKBACK_DAYS", None)
-        os.environ["CONFIG_FILE"] = "elsewhere.json"
-        cc.load_config_file()
+    def test_old_json_files_are_not_read(self):
+        cc = self.load({".github/clap-clinic.json": json.dumps({"lookback-days": 9}),
+                        ".github/git-swabbed.json": json.dumps({"lookback-days": 4})})
         self.assertNotIn("LOOKBACK_DAYS", os.environ)
+        self.assertEqual(cc.CONFIG_ERRORS, [])
+
+    def test_the_yaml_file_is_read(self):
+        self.load({".github/git-swabbed.yml": "scanning:\n  lookback-days: 4\n"})
+        self.assertEqual(os.environ.get("LOOKBACK_DAYS"), "4")
 
     def test_the_defaults_are_the_new_names(self):
         cc = load_git_swabbed(self)
-        self.assertEqual(cc.CONFIG_DEFAULT, ".github/git-swabbed.json")
+        self.assertEqual(cc.CONFIG_DEFAULT, ".github/git-swabbed.yml")
         self.assertEqual(cc.SEEN_FILE, ".git-swabbed/seen.json")
 
 
@@ -176,7 +173,7 @@ class LeftoverNameTest(unittest.TestCase):
     def test_the_code_names_it_only_in_the_kept_values(self):
         with open(os.path.join(ROOT, "git_swabbed.py")) as f:
             lines = [l.strip() for l in f if re.search(r"clap[-_ ]?clinic", l, re.I)]
-        allowed = ('CONFIG_OLD = ".github/clap-clinic.json"', '"labels": csv("JIRA_LABELS", "security,clap-clinic")',
+        allowed = ('"labels": csv("JIRA_LABELS", "security,clap-clinic")',
                    '"event": "clap_clinic.findings"', 'return path.startswith((".git-swabbed/", ".clap-clinic/"))')
         for line in lines:
             with self.subTest(line=line):

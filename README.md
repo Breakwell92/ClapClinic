@@ -9,12 +9,11 @@ services, but nothing has yet run on GitHub or against the real Slack, Jira,
 Google, AI or scanner services. Test it in a scratch repo before relying on it.
 
 **Renamed from Clap Clinic in v1.1.0.** Repos set up under the old name keep
-working on `@v1` with no changes:
+working on `@v1`, apart from the JSON config file, which is no longer read
+(see below):
 
 - `uses: Breakwell92/ClapClinic@v1` still works: GitHub redirects the old repo
   name.
-- `.github/clap-clinic.json` is still read when `.github/git-swabbed.json` is
-  not there.
 - The list of advisories already reported, cached as `.clap-clinic` before
   the rename, is moved to `.git-swabbed` on the first run, so nothing is
   reported twice.
@@ -35,8 +34,11 @@ The redirect from the old repo name lasts only while no new repo takes the
 name `Breakwell92/ClapClinic`. Switch your workflows to
 `Breakwell92/GitSwabbed@v1` when you can.
 
-To switch to the new names, rename the config file and workflow file. Secret
-and variable names are your own choice, so the old ones can stay.
+To switch to the new names, rename the workflow file. Secret and variable
+names are your own choice, so the old ones can stay. The JSON config file of
+earlier versions (`.github/clap-clinic.json` or `.github/git-swabbed.json`)
+is no longer read: move its settings to `.github/git-swabbed.yml` (see
+[Settings](#settings)).
 
 ## What it does
 
@@ -66,7 +68,8 @@ With no AI configured it still works and sends the plain list.
 | `git_swabbed.py` | The logic. Python standard library only. |
 | `example-workflow.yml` | Add to a repo to have it watched. |
 | `example-org-workflow.yml` | One workflow that watches every repo in an organisation. |
-| `example-config.json` | Sample `.github/git-swabbed.json` settings file. |
+| `example-config.yml` | Sample `.github/git-swabbed.yml` settings file, with every setting. |
+| `vendor/` | The bundled copy of PyYAML that reads the settings file. |
 | `installer/gh-git-swabbed` | GitHub CLI extension that sets the action up in a repo. |
 | `installer/README.md` | The extension repo's README. |
 | `.github/workflows/split-installer.yml` | Copies `installer/` to `Breakwell92/gh-git-swabbed`. |
@@ -88,8 +91,8 @@ There are two ways to add GitSwabbed to a repo you want watched.
 
 1. Copy `example-workflow.yml` to `.github/workflows/git-swabbed.yml`. It
    uses `Breakwell92/GitSwabbed@v1`; change that only to run your own copy.
-2. Optionally copy `example-config.json` to `.github/git-swabbed.json` and
-   edit it. Without it, the defaults apply.
+2. Optionally copy `example-config.yml` to `.github/git-swabbed.yml` and
+   edit it: uncomment what you want. Without it, the defaults apply.
 3. Add a `SWAB_SLACK_WEBHOOK_URL` secret (or the details for another channel).
 4. Run the workflow by hand from the Actions tab to check it works.
 
@@ -115,7 +118,8 @@ issues, Google Sheets) and AI route you want and whether to allow fix pull
 requests, then:
 
 - writes `.github/workflows/git-swabbed.yml` and a starter
-  `.github/git-swabbed.json`;
+  `.github/git-swabbed.yml`, with your answers filled in and the other
+  options commented out;
 - lists the secrets that setup needs and offers to set each one through the
   CLI, which is already signed in, so no tokens are typed into the installer
   or stored locally;
@@ -159,45 +163,78 @@ GitSwabbed does not need it: it pushes fix pull requests with its own
 
 Credentials go in GitHub secrets and are passed to the action as inputs.
 Most other settings can either be an input or live in
-`.github/git-swabbed.json` in the repo; a non-empty input always wins. The
-file refuses credentials and the addresses credentials are sent to, so nobody
-who can edit it can redirect a token. For the same reason it refuses
-`smtp-tls`, which decides whether the SMTP password is encrypted. It also
-refuses `scan-path`, `osv-scanner-version`, `repository` and `config-file`,
-which the action needs before it reads the file: pass those as inputs. A
-refused or unknown setting, or a file that is not valid JSON, is reported as an
-error and fails the job, which also stops the cache saving (see
+`.github/git-swabbed.yml` in the repo; a non-empty input always wins. The
+file is YAML, grouped by service, so it can hold comments and settings
+commented out for later:
+
+```yaml
+notify: [slack, jira]
+
+scanning:
+  lookback-days: 7
+  # fail-on-findings: true
+
+slack:
+  mention: "<@U012ABCDEF>"
+
+jira:
+  project-key: SEC
+  labels: [security]
+```
+
+Inside a section the service's name is dropped: `slack.mention` is the
+`slack-mention` input, `jira.project-key` is `jira-project-key`. A list can
+be a YAML list or a comma-separated string. `example-config.yml` shows every
+setting. Only `true`/`false` and empty values are read as anything but text,
+so a Jira key of `NO` or an ID of `0123` stays as written. On/off settings
+such as `scanning.fail-on-findings` take `true` or `false` only: `yes` or
+`on` is an error rather than quietly meaning off. Each setting and section
+can appear once.
+
+The file refuses credentials and the addresses credentials are sent to, so
+nobody who can edit it can redirect a token. For the same reason it refuses
+`email.smtp-tls`, which decides whether the SMTP password is encrypted. It
+also refuses `scanning.scan-path`, `scanning.osv-scanner-version`,
+`repository` and `config-file`, which the action needs before it reads the
+file: pass those as inputs. A refused or unknown setting, a setting in the
+wrong section or set twice, or a file that is not valid YAML is reported as an error naming
+the setting (for example `slack.mentoin`) and fails the job, which also stops
+the cache saving (see
 [Which advisories are reported](#which-advisories-are-reported)).
 
-| Group | Settings |
-| --- | --- |
-| Scanning | `lookback-days` (default 7), `new-dependency-check`, `new-dependency-lookback`, `baseline`, `scan-path`, `images`, `exploit-signals`, `fail-on-findings`, `osv-scanner-version` |
-| AI | `ai-provider`, `ai-model`, `ai-api-key`, `ai-base-url`, `claude-code-oauth-token`, `ai-code-context` |
-| Fixes | `create-pr`, `ai-fix`, `ai-fix-allowed-tools`, `github-token` |
-| Notifications | `notify`, `agent-prompt` |
-| Security tab | `upload-sarif` |
-| Slack | `slack-webhook-url`, `slack-mention`, `slack-max-length` |
-| Jira | `jira-base-url`, `jira-email`, `jira-api-token`, `jira-project-key`, `jira-issue-type`, `jira-assignee-account-id`, `jira-labels` |
-| Email | `smtp-host`, `smtp-port`, `smtp-tls`, `smtp-username`, `smtp-password`, `email-from`, `email-to` |
-| GitHub issue | `issue-assignees`, `issue-labels`, `issue-mention` |
-| Webhook | `webhook-url`, `webhook-auth-header` |
-| Google Sheets | `google-sheets-id`, `google-sheets-tab`, `google-service-account-json` |
-| Organisation-wide | `repository`, `config-file` |
+| Section | In the config file (key: input) | Inputs only |
+| --- | --- | --- |
+| (top level) | `notify`, `agent-prompt` | `github-token`, `repository`, `config-file` |
+| `scanning:` | `lookback-days`, `new-dependency-check`, `new-dependency-lookback`, `baseline`, `images`, `exploit-signals`, `fail-on-findings` | `scan-path`, `osv-scanner-version` |
+| `ai:` | `provider`: `ai-provider`, `model`: `ai-model`, `code-context`: `ai-code-context` | `ai-api-key`, `claude-code-oauth-token`, `ai-base-url` |
+| `fixes:` | `create-pr`, `ai-fix`, `ai-fix-allowed-tools` | none |
+| `slack:` | `mention`: `slack-mention`, `max-length`: `slack-max-length` | `slack-webhook-url` |
+| `jira:` | `project-key`: `jira-project-key`, `issue-type`: `jira-issue-type`, `assignee-account-id`: `jira-assignee-account-id`, `labels`: `jira-labels`, `email`: `jira-email` | `jira-base-url`, `jira-api-token` |
+| `email:` | `to`: `email-to`, `from`: `email-from`, `smtp-port`, `smtp-username` | `smtp-host`, `smtp-password`, `smtp-tls` |
+| `github-issue:` | `assignees`: `issue-assignees`, `labels`: `issue-labels`, `mention`: `issue-mention` | none |
+| `webhook:` | none | `webhook-url`, `webhook-auth-header` |
+| `google-sheets:` | `id`: `google-sheets-id`, `tab`: `google-sheets-tab` | `google-service-account-json` |
+| `security-tab:` | `upload-sarif` | none |
+
+Reading YAML is the one thing GitSwabbed doesn't do with Python's standard
+library alone. A copy of PyYAML's pure-Python reader is bundled in `vendor/`
+(see `vendor/README.md`), so runs install and download nothing, and it's only
+loaded when the repo has a config file.
 
 Each setting is described in `action.yml`.
 
 ### Who can change the settings file
 
 The settings file cannot take credentials, but anyone who can edit
-`.github/git-swabbed.json` can change how GitSwabbed behaves, including:
+`.github/git-swabbed.yml` can change how GitSwabbed behaves, including:
 
 - which AI provider and model it uses, and whether it opens fix pull requests
-  and lets the AI change code (`ai-provider`, `ai-model`, `create-pr`,
-  `ai-fix`);
-- which tools the AI fix may use (`ai-fix-allowed-tools`): adding `Bash` lets
-  it run commands on the runner;
+  and lets the AI change code (`ai.provider`, `ai.model`, `fixes.create-pr`,
+  `fixes.ai-fix`);
+- which tools the AI fix may use (`fixes.ai-fix-allowed-tools`): adding `Bash`
+  lets it run commands on the runner;
 - where advisory details go, for channels whose credentials are set
-  (`email-to`, `jira-project-key`, `issue-*`).
+  (`email.to`, `jira.project-key`, `github-issue.*`).
 
 Protect the default branch and require a review for changes under
 `.github/`: add a CODEOWNERS entry such as `/.github/ @your-org/security` (or

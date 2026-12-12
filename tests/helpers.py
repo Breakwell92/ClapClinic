@@ -35,6 +35,21 @@ def fixture(name):
     return os.path.join(FIXTURES, name)
 
 
+def write_config(path, settings):
+    """Writes settings, a dict laid out like .github/git-swabbed.yml (for
+    example {"scanning": {"lookback-days": 9}}), as YAML to path, using the
+    PyYAML bundled with the action. A string is written as it is."""
+    vendor = os.path.join(REPO_ROOT, "vendor")
+    if vendor not in sys.path:
+        sys.path.insert(0, vendor)
+    import yaml
+
+    text = settings if isinstance(settings, str) else yaml.safe_dump(settings, sort_keys=False)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
 def load_git_swabbed(test, env=None, now=FIXED_NOW):
     """Imports a fresh git_swabbed for one test and returns it.
 

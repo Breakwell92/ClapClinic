@@ -16,7 +16,7 @@ from unittest import mock
 # tests.test_baseline), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import FIXED_NOW, GitSwabbedTestCase, fixture, load_git_swabbed
+from helpers import FIXED_NOW, GitSwabbedTestCase, fixture, load_git_swabbed, write_config
 
 OLD = "GHSA-old0-2022-0001"       # published 2022, far outside the lookback
 FRESH = "GHSA-fres-2026-0001"     # published yesterday
@@ -200,9 +200,8 @@ class BaselineSettingTest(BaselineTestCase):
         self.assertIn("baseline must be 'auto', 'true' or 'false'", self.cc.CONFIG_ERRORS[0])
 
     def test_setting_can_come_from_the_config_file(self):
-        config = os.path.join(self.state, "git-swabbed.json")
-        with open(config, "w") as f:
-            json.dump({"baseline": False}, f)
+        config = write_config(os.path.join(self.state, "git-swabbed.yml"),
+                              {"scanning": {"baseline": False}})
         with contextlib.redirect_stdout(io.StringIO()):
             self.reload(CONFIG_FILE=config)
         self.assertEqual(self.cc.BASELINE, "false")

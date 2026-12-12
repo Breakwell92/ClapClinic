@@ -16,7 +16,7 @@ from unittest import mock
 # tests.test_new_dependency), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import FIXED_NOW, GitSwabbedTestCase, fixture, load_git_swabbed
+from helpers import FIXED_NOW, GitSwabbedTestCase, fixture, load_git_swabbed, write_config
 
 # old.json: requests 2.19.0 in requirements.txt, with one advisory published
 # 2022-03-01, far outside the 7-day lookback.
@@ -148,9 +148,8 @@ class NewDependencyLookbackTest(unittest.TestCase):
                 self.assertEqual(len(found), 3)
 
     def test_settings_can_come_from_the_config_file(self):
-        config = os.path.join(self.files, "git-swabbed.json")
-        with open(config, "w") as f:
-            json.dump({"new-dependency-check": False, "new-dependency-lookback": 365}, f)
+        config = write_config(os.path.join(self.files, "git-swabbed.yml"), {"scanning": {
+            "new-dependency-check": False, "new-dependency-lookback": 365}})
         with contextlib.redirect_stdout(io.StringIO()):
             cc = load_git_swabbed(self, {"CONFIG_FILE": config})
         self.assertEqual(cc.CONFIG_ERRORS, [])

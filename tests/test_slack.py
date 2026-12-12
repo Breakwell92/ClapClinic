@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import GitSwabbedTestCase, load_git_swabbed
+from helpers import GitSwabbedTestCase, load_git_swabbed, write_config
 
 CLASSIC = "https://hooks.slack.com/services/T000/B000/xyz"
 WORKFLOW = "https://hooks.slack.com/triggers/T000/123/abc"
@@ -296,9 +296,7 @@ class SlackMaxLengthSettingTest(GitSwabbedTestCase):
 
     def test_setting_can_come_from_the_config_file(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "git-swabbed.json")
-            with open(path, "w") as f:
-                json.dump({"slack-max-length": 2000}, f)
+            path = write_config(os.path.join(tmp, "git-swabbed.yml"), {"slack": {"max-length": 2000}})
             cc = load_git_swabbed(self, {"CONFIG_FILE": path})
         self.assertEqual(cc.SLACK_MAX_LENGTH, 2000)
         self.assertEqual(cc.CONFIG_ERRORS, [])

@@ -2,7 +2,6 @@
 server offers it, and never a password sent in the clear unless asked."""
 import contextlib
 import io
-import json
 import os
 import smtplib
 import socket
@@ -15,7 +14,7 @@ from unittest import mock
 # tests.test_email), not only through discover -s tests.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from helpers import GitSwabbedTestCase, load_git_swabbed
+from helpers import GitSwabbedTestCase, load_git_swabbed, write_config
 
 
 class FakeSMTP:
@@ -237,14 +236,13 @@ class SmtpTlsSettingTest(GitSwabbedTestCase):
     def test_config_file_cannot_turn_tls_off(self):
         # It decides whether the password is encrypted, so like credentials
         # it is input only.
-        config = os.path.join(self.tmpdir, "git-swabbed.json")
-        with open(config, "w") as f:
-            json.dump({"smtp-tls": "none"}, f)
+        config = write_config(os.path.join(self.tmpdir, "git-swabbed.yml"),
+                              {"email": {"smtp-tls": "none"}})
         with contextlib.redirect_stdout(io.StringIO()):
             cc = load_git_swabbed(self, {"CONFIG_FILE": config})
         self.assertEqual(cc.SMTP_TLS, "auto")
         self.assertEqual(len(cc.CONFIG_ERRORS), 1)
-        self.assertIn("'smtp-tls' cannot be set in the config file", cc.CONFIG_ERRORS[0])
+        self.assertIn("'email.smtp-tls' cannot be set in the config file", cc.CONFIG_ERRORS[0])
 
 
 if __name__ == "__main__":
