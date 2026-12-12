@@ -151,6 +151,25 @@ template: put it in the organisation's `.github` repo under
 `workflow-templates`, and it appears under "New workflow" in every repo.
 Workflow templates need an organisation; personal accounts do not have them.
 
+**Which repos it scans.** You don't have to list the repos: by default the
+workflow scans every repo of the owner that its token can see, except
+archived repos and forks. With a fine-grained personal access token, that is
+more than the repos you chose when you made the token:
+
+- **Private repos:** only the ones the token was given access to.
+- **Public repos:** all of them, because a fine-grained token can always read
+  every public repo. So a token limited to five chosen repos still scans
+  every public repo of the owner.
+- **Issues and fix pull requests** need write access. On a public repo the
+  token wasn't given access to, the `github-issue` channel and `create-pr`
+  fail for that repo; the other repos still run. Slack, email, Jira and the
+  other channels only need the scan, so they work there.
+
+To scan only chosen repos, replace the "List the repos" step's `gh repo list`
+line with a fixed list, as the comment there shows:
+`list='["your-org/app","your-org/api"]'`. A setting for this, which also flags
+listed repos the token can't reach, is planned.
+
 ### Checking out with `persist-credentials: false`
 
 Both example workflows check out the repo with `persist-credentials: false`.
