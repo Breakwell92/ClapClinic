@@ -18,7 +18,7 @@ PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 VERSION_COMMENT = re.compile(r"^\s+#\s+v\d+\.\d+\.\d+\s*$")
 # Clap Clinic itself: the examples name the published action by its tag,
 # and the installer fills it in from $ACTION.
-OWN = re.compile(r"^(your-org/clap-clinic@v1|\$ACTION)$")
+OWN = re.compile(r"^(Breakwell92/ClapClinic@v1|\$ACTION)$")
 
 
 def uses_lines():
