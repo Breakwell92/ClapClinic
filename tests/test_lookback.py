@@ -17,7 +17,7 @@ from helpers import FIXED_NOW, load_clap_clinic
 def write_report(path, days_old):
     """Writes a scanner report with one advisory published days_old ago."""
     published = (FIXED_NOW - timedelta(days=days_old)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    vid = f"GHSA-age{days_old:01d}-0000-0001"
+    vid = f"GHSA-age{days_old}-0000-0001"
     report = {
         "results": [{
             "source": {"path": "/github/workspace/package-lock.json", "type": "lockfile"},
@@ -69,6 +69,11 @@ class DefaultLookbackTest(LookbackTestCase):
     def test_default_reports_5_day_old_advisory(self):
         cc = load_clap_clinic(self)
         self.assertTrue(self.reported(cc, 5))
+
+    def test_default_reports_advisory_exactly_7_days_old(self):
+        # Only advisories strictly older than the cutoff are dropped.
+        cc = load_clap_clinic(self)
+        self.assertTrue(self.reported(cc, 7))
 
     def test_default_drops_8_day_old_advisory(self):
         cc = load_clap_clinic(self)
