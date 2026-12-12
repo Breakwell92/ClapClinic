@@ -421,6 +421,9 @@ def plain_summary(findings):
             signals += " ACTIVELY EXPLOITED (CISA KEV)."
         if "epss" in f:
             signals += f" EPSS {f['epss']:.1%}."
+        if f.get("new_dependency"):
+            # Explains why an advisory older than the lookback is reported.
+            signals += " NEW DEPENDENCY."
         kind = {True: ", direct dependency", False: ", transitive dependency"}.get(
             f.get("direct_dependency"), ""
         )
@@ -760,6 +763,21 @@ def notify_email(title, body, ctx):
         server.send_message(msg)
 
 
+def notification_title(findings):
+    count = len(findings)
+    title = f"Clap Clinic: {count} new advisor{'y' if count == 1 else 'ies'} affecting {REPO}"
+    malware = sum(1 for f in findings if f.get("malicious"))
+    if malware:
+        title += f" ({malware} malicious package{'' if malware == 1 else 's'})"
+    exploited = sum(1 for f in findings if f.get("known_exploited"))
+    if exploited:
+        title += f" ({exploited} actively exploited)"
+    added = sum(1 for f in findings if f.get("new_dependency"))
+    if added:
+        title += f" ({added} in new dependencies)"
+    return title
+
+
 def notify_webhook(title, body, ctx):
     """Posts the findings as JSON to any URL: Zapier, n8n, Make, or an
     endpoint that starts an AI agent session."""
@@ -774,7 +792,11 @@ def notify_webhook(title, body, ctx):
             "pull_request_url": ctx["pr_url"] or None,
             "run_url": RUN_URL or None,
             "agent_prompt": ctx.get("agent_prompt") or None,
-            "findings": [{k: v for k, v in f.items() if k != "key"} for f in ctx["findings"]],
+            "findings": [
+                {**{k: v for k, v in f.items() if k != "key"},
+                 "new_dependency": bool(f.get("new_dependency"))}
+                for f in ctx["findings"]
+            ],
         },
         headers,
     )
@@ -847,6 +869,8 @@ SHEET_HEADER = [
     "Dependency type", "Fixed in", "Action taken", "Pull request", "Advisory link",
     "Known exploited", "EPSS",
     "AI triage for this run",
+    # Added last so the columns of existing logs keep their places.
+    "New dependency",
 ]
 
 
@@ -870,6 +894,7 @@ def notify_google_sheets(title, body, ctx):
             {True: "yes", False: "no"}.get(f.get("known_exploited"), ""),
             f"{f['epss']:.1%}" if "epss" in f else "",
             (ctx.get("triage") or "").strip()[:3000],
+            "yes" if f.get("new_dependency") else "no",
         ])
 
     # Add the header row the first time, when the tab is still empty.
@@ -1308,6 +1333,8 @@ def agent_prompt(findings):
             note = f"fixed in {fixed}" if fixed else "no fixed version listed yet"
         if f.get("known_exploited"):
             note += ", being actively exploited"
+        if f.get("new_dependency"):
+            note += ", newly added"
         lines.append(
             f"- {f['package']} {f['installed_version']} in {f['lockfile']} ({kind}): "
             f"{f['id']}, {note}. {f['url']}"
@@ -1384,14 +1411,7 @@ def main():
     findings.sort(key=lambda f: (
         not f.get("malicious"), not f.get("known_exploited", False), -f.get("epss", 0)
     ))
-    count = len(findings)
-    title = f"Clap Clinic: {count} new advisor{'y' if count == 1 else 'ies'} affecting {REPO}"
-    malware = sum(1 for f in findings if f.get("malicious"))
-    if malware:
-        title += f" ({malware} malicious package{'' if malware == 1 else 's'})"
-    exploited = sum(1 for f in findings if f.get("known_exploited"))
-    if exploited:
-        title += f" ({exploited} actively exploited)"
+    title = notification_title(findings)
 
     try:
         add_code_context(findings)

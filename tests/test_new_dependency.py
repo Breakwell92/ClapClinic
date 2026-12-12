@@ -192,6 +192,9 @@ class MainNewDependencyTest(ClapClinicTestCase):
         code, count, out = self.run_main()
         self.assertEqual((code, count), (0, 1))
         self.assertIn("1 new advisory", out)
+        # The title and the summary say why an old advisory is reported.
+        self.assertIn("(1 in new dependencies)", out)
+        self.assertIn("NEW DEPENDENCY.", out)
 
     def test_unchanged_package_is_not_reported(self):
         self.cc.save_packages({lock(): [["PyPI", "requests", "2.19.0"]]})
