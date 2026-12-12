@@ -17,6 +17,10 @@
                 {
                   "package": {"name": "left-pad", "ecosystem": "npm"},
                   "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.3.0"}]}]
+                },
+                {
+                  "package": {"name": "right-pad", "ecosystem": "npm"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "9.9.9"}]}]
                 }
               ]
             }

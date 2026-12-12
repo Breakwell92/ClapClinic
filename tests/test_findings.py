@@ -26,6 +26,7 @@ class LoadFindingsTest(ClapClinicTestCase):
         self.assertEqual(f["package"], "left-pad")
         self.assertEqual(f["ecosystem"], "npm")
         self.assertEqual(f["installed_version"], "1.0.0")
+        # The advisory also lists right-pad 9.9.9; only left-pad's fix counts.
         self.assertEqual(f["fixed_versions"], ["1.3.0"])
         self.assertEqual(f["severity"], "CVSS 7.5")
         self.assertFalse(f["malicious"])
