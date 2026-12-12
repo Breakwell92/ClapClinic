@@ -1,6 +1,6 @@
 # Copy to .github/workflows/clap-clinic.yml in any repo you want watched.
-# It uses the published action, Breakwell92/ClapClinic@v1; to run your own copy instead,
-# change the uses: line below.
+# It uses the published action, Breakwell92/ClapClinic@v1 (once v1 is
+# tagged); to run your own copy instead, change the uses: line below.
 name: Clap Clinic
 
 on:

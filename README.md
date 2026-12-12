@@ -42,7 +42,9 @@ With no AI configured it still works and sends the plain list.
 
 The action is published from this repo, `Breakwell92/ClapClinic`, and
 workflows refer to it as `Breakwell92/ClapClinic@v1`; the examples and the
-installer already do. To run your own copy, put `action.yml` and
+installer already do. That works once the first release is tagged `v1`; until
+then, and until `Breakwell92/gh-clap-clinic` exists for the installer, these
+names do not resolve. To run your own copy, put `action.yml` and
 `clap_clinic.py` at the root of your own repo, tag a release `v1`, and use
 `<owner>/<repo>@v1` instead. For a private repo, allow access from other
 repos in its Actions settings.

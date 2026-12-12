@@ -18,20 +18,27 @@ def read(name):
 
 class PublishedNamesTest(unittest.TestCase):
     def test_no_placeholder_action_or_installer_names_are_left(self):
+        # Only the files git tracks: a checkout can hold untracked or ignored
+        # copies (other worktrees, build output) that are not part of the repo.
+        try:
+            listed = subprocess.run(["git", "-C", ROOT, "ls-files", "-z"],
+                                    capture_output=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("needs git and a git checkout")
+        names = [n for n in listed.decode().split("\0") if n]
+        self.assertIn("README.md", names)
         pattern = re.compile(r"your-org/(gh-)?clap-clinic", re.I)
-        for dirpath, dirnames, filenames in os.walk(ROOT):
-            dirnames[:] = [d for d in dirnames if d not in (".git", "__pycache__")]
-            for filename in filenames:
-                path = os.path.join(dirpath, filename)
-                if os.path.abspath(path) == os.path.abspath(__file__):
-                    continue
-                try:
-                    with open(path, encoding="utf-8") as f:
-                        text = f.read()
-                except (UnicodeDecodeError, OSError):
-                    continue
-                with self.subTest(path=os.path.relpath(path, ROOT)):
-                    self.assertIsNone(pattern.search(text))
+        for name in names:
+            path = os.path.join(ROOT, name)
+            if os.path.abspath(path) == os.path.abspath(__file__):
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            with self.subTest(path=name):
+                self.assertIsNone(pattern.search(text))
 
     def test_examples_use_the_published_action(self):
         for name in ["example-workflow.yml", "example-org-workflow.yml"]:
