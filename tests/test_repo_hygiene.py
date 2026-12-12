@@ -87,6 +87,9 @@ class ParseTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q", self.repo], check=True)
         with open(os.path.join(self.repo, ".gitignore"), "w") as f:
             f.write("*.json\n!keep.json\n")
+        # git init only makes .git/info from its template, which a custom
+        # init.templateDir may leave out.
+        os.makedirs(os.path.join(self.repo, ".git", "info"), exist_ok=True)
         with open(os.path.join(self.repo, ".git", "info", "exclude"), "w") as f:
             f.write("*.txt\n")
 
