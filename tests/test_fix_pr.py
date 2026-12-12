@@ -125,6 +125,20 @@ class CreateFixPrTest(ClapClinicTestCase):
         self.assertEqual(self.lock_finding.get("status"), "fix pull request opened")
         self.assertNotIn("status", second)
 
+    def test_finding_without_a_fixed_version_in_an_updated_lockfile_can_clear(self):
+        # Not one of the packages the update targets (no fixed version), but
+        # the re-scan confirms the update removed it, so it counts.
+        unfixable = dict(self.lock_finding, key="MAL-2026-0001|bad-pkg", id="MAL-2026-0001",
+                         package="bad-pkg", fixed_versions=[], summary="Malicious bad-pkg",
+                         url="https://osv.dev/vulnerability/MAL-2026-0001")
+        self.create([self.lock_finding, unfixable], set())
+
+        cleared, not_fixed = self.sections()
+        self.assertIn("Malicious bad-pkg", cleared)
+        self.assertNotIn("Malicious bad-pkg", not_fixed)
+        self.assertEqual(unfixable.get("status"), "fix pull request opened")
+        self.assertEqual(self.updates, [{"package-lock.json": {"left-pad"}}])
+
     def test_no_pull_request_when_only_the_image_finding_would_look_cleared(self):
         # The lockfile finding is still there after the update, so nothing
         # was fixed; the image finding must not make it look otherwise.
