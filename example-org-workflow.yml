@@ -64,7 +64,7 @@ jobs:
           # Clap Clinic pushes fix PRs with its own github-token input.
           persist-credentials: false
 
-      - uses: your-org/clap-clinic@v1
+      - uses: Breakwell92/ClapClinic@v1
         with:
           repository: ${{ matrix.repo }}
           github-token: ${{ secrets.CLAP_CLINIC_ORG_TOKEN }}

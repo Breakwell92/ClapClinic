@@ -40,10 +40,12 @@ With no AI configured it still works and sends the plain list.
 
 ## Publishing the action
 
-Put `action.yml` and `clap_clinic.py` at the root of their own repo, for
-example `your-org/clap-clinic`, and tag a release `v1`. Workflows then
-refer to it as `your-org/clap-clinic@v1`. For a private repo, allow access
-from other repos in its Actions settings.
+The action is published from this repo, `Breakwell92/ClapClinic`, and
+workflows refer to it as `Breakwell92/ClapClinic@v1`; the examples and the
+installer already do. To run your own copy, put `action.yml` and
+`clap_clinic.py` at the root of your own repo, tag a release `v1`, and use
+`<owner>/<repo>@v1` instead. For a private repo, allow access from other
+repos in its Actions settings.
 
 ## Installing in a repo
 
@@ -51,8 +53,8 @@ There are two ways to add Clap Clinic to a repo you want watched.
 
 ### Option 1: copy the files
 
-1. Copy `example-workflow.yml` to `.github/workflows/clap-clinic.yml` and
-   replace `your-org/clap-clinic@v1` with the published action.
+1. Copy `example-workflow.yml` to `.github/workflows/clap-clinic.yml`. It
+   uses `Breakwell92/ClapClinic@v1`; change that only to run your own copy.
 2. Optionally copy `example-config.json` to `.github/clap-clinic.json` and
    edit it. Without it, the defaults apply.
 3. Add a `SLACK_WEBHOOK_URL` secret (or the details for another channel).
@@ -64,7 +66,7 @@ For anyone with [GitHub's command-line tool](https://cli.github.com), run
 these from inside a local copy of the repo:
 
 ```
-gh extension install your-org/gh-clap-clinic
+gh extension install Breakwell92/gh-clap-clinic
 gh clap-clinic init
 ```
 
@@ -81,17 +83,18 @@ requests, then:
   and approve pull requests" (Settings > Actions > General) for the repo
   that `gh repo view` names, which needs admin access. In a clone with several
   remotes it asks only after `gh repo set-default`, since otherwise gh may pick
-  the upstream repo. Workflows in that repo
-  can then approve pull requests too. Nothing else changes: the repo's
+  the upstream repo. Workflows in that repo can then approve pull requests
+  too. Nothing else changes: the repo's
   default token permissions are left as they are;
 - tells you to commit, push and run the workflow once.
 
 It will not overwrite an existing setup unless run with `--force`.
 
 To publish the installer, put `installer/gh-clap-clinic` at the root of a
-separate repo named `gh-clap-clinic`, keep it executable, and change the
-action name at the top of the script. It has been tested locally with a
-stand-in for the CLI, not yet as an installed extension.
+separate repo named `gh-clap-clinic` (here `Breakwell92/gh-clap-clinic`) and
+keep it executable. It sets up `Breakwell92/ClapClinic@v1`; set
+`CLAP_CLINIC_ACTION` when running it to use another copy. It has been tested
+locally with a stand-in for the CLI, not yet as an installed extension.
 
 ### Across a whole organisation
 

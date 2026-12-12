@@ -4,7 +4,7 @@
 # To publish: put this file at the root of a repo named gh-clap-clinic and
 # make it executable. People then run:
 #
-#   gh extension install your-org/gh-clap-clinic
+#   gh extension install Breakwell92/gh-clap-clinic
 #   gh clap-clinic init
 #
 # It writes .github/workflows/clap-clinic.yml and a starter
@@ -15,8 +15,9 @@
 # treats an empty "${arr[@]}" as unbound.
 set -euo pipefail
 
-# Where the action itself is published. Change this before publishing.
-ACTION="${CLAP_CLINIC_ACTION:-your-org/clap-clinic@v1}"
+# Where the action is published. CLAP_CLINIC_ACTION overrides it, for
+# example to point at your own copy.
+ACTION="${CLAP_CLINIC_ACTION:-Breakwell92/ClapClinic@v1}"
 
 die() { echo "Error: $*" >&2; exit 1; }
 

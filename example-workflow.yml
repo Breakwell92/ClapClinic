@@ -1,5 +1,6 @@
 # Copy to .github/workflows/clap-clinic.yml in any repo you want watched.
-# Replace your-org/clap-clinic@v1 with wherever you publish the action.
+# It uses the published action, Breakwell92/ClapClinic@v1; to run your own copy instead,
+# change the uses: line below.
 name: Clap Clinic
 
 on:
@@ -28,7 +29,7 @@ jobs:
           # Clap Clinic pushes fix PRs with its own github-token input.
           persist-credentials: false
 
-      - uses: your-org/clap-clinic@v1
+      - uses: Breakwell92/ClapClinic@v1
         with:
           # Non-sensitive settings can instead live in .github/clap-clinic.json
           # in the repo (see example-config.json). Anything set here wins.
