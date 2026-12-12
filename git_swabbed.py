@@ -181,13 +181,16 @@ def yaml_error(path, e):
     if not problem:
         return f"{path} is not valid YAML: {' '.join(str(e).split())}"
     where = f", line {mark.line + 1}, column {mark.column + 1}" if mark else ""
-    if "constructor for the tag" in problem:
+    if problem.startswith("could not determine a constructor for the tag"):
         tag = problem.split("tag", 1)[1].strip().replace("tag:yaml.org,2002:", "!!")
         return f"{path}{where}: unsupported tag {tag}; write plain values"
     if problem.endswith("is set more than once"):
         return f"{path}{where}: {problem}; keep one"
     context = getattr(e, "context", None)
     text = f"{context}, {problem}" if context else problem
+    start = getattr(e, "context_mark", None)
+    if start and mark and start.line != mark.line:  # an unclosed quote is found at the end
+        text += f" (started at line {start.line + 1})"
     return f"{path}{where}: not valid YAML: {' '.join(text.split())}"
 
 

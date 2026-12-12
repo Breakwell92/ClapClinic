@@ -235,6 +235,7 @@ class LoadConfigFileTest(ConfigFileTestCase):
         self.assertTrue(cc.CONFIG_ERRORS[0].startswith(f"{path}, line 4, column 1: not valid YAML: "),
                         cc.CONFIG_ERRORS[0])
         self.assertIn("while scanning a quoted scalar", cc.CONFIG_ERRORS[0])
+        self.assertTrue(cc.CONFIG_ERRORS[0].endswith("(started at line 2)"), cc.CONFIG_ERRORS[0])
         self.assertEqual(cc.CONFIG_ERRORS[0].count(path), 1)
         self.assertNotIn("\n", cc.CONFIG_ERRORS[0])
         self.assertNotIn("SLACK_MENTION", os.environ)
@@ -261,6 +262,11 @@ class LoadConfigFileTest(ConfigFileTestCase):
                 self.assertTrue(cc.CONFIG_ERRORS[0].endswith(f"'{key}' is set more than once; keep one"))
                 self.assertNotIn("SLACK_MENTION", os.environ)
                 self.assertNotIn("NOTIFY", os.environ)
+
+    def test_an_unhashable_key_is_reported_not_raised(self):
+        cc, path = self.load("? [a]\n: x\n")
+        self.assertEqual(len(cc.CONFIG_ERRORS), 1)
+        self.assertIn("found unhashable key", cc.CONFIG_ERRORS[0])
 
     def test_a_credential_by_its_input_name_is_refused_at_once(self):
         cc, path = self.load({"slack-webhook-url": "https://hooks.example.test/x"})

@@ -213,12 +213,13 @@ on_off() { # on_off true|false "line": the line, commented out when false
   if $1; then printf '%s\n' "$2"; else printf '# %s\n' "$2"; fi
 }
 
+case $ACTION in *@*) action_ref=${ACTION##*@} ;; *) action_ref=main ;; esac
 {
   cat <<EOF
 # GitSwabbed settings. Anything set in the workflow's with: block wins.
 # Inside a section the service's name is dropped: slack.mention is the
 # slack-mention input. Credentials stay in secrets, never here.
-# Every setting: https://github.com/${ACTION%%@*}/blob/${ACTION##*@}/example-config.yml
+# Every setting: https://github.com/${ACTION%%@*}/blob/${action_ref}/example-config.yml
 # Uncomment a line to use it.
 
 # Channels to notify: slack, jira, email, webhook, github-issue,
