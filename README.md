@@ -247,7 +247,12 @@ that matter as inputs in the central workflow.
 | Claude Code with an API key | `ai-provider: claude-code` with `ai-api-key` | Agent, as above. |
 
 `agent-prompt: true` adds a ready-made investigation prompt to each
-notification, for handing the work to a coding agent of your own.
+notification, for handing the work to a coding agent of your own. The prompt
+is never cut. When a Jira issue (32,000 characters) or GitHub issue (65,000)
+would be too long, the prompt moves above the list of advisories, and the
+list is cut instead, ending with a link to the run. If even that leaves no
+room, a pointer to the run summary, which always has the prompt, takes its
+place.
 
 ## Fix pull requests
 

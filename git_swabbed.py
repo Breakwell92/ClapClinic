@@ -953,9 +953,7 @@ def slack_overview(findings, triage, pr_url, prompt_text, prompt_fits=True):
     if prompt_text:
         # A cut prompt would hand an agent part of the list as if it were all
         # of it, so it goes in whole or not at all.
-        parts.append(prompt_text if prompt_fits else
-                     "The prompt for a coding agent is too long for this message: "
-                     f"see the run summary{f' ({RUN_URL})' if RUN_URL else ''}.")
+        parts.append(prompt_text if prompt_fits else prompt_pointer())
     return "\n\n".join(parts)
 
 
@@ -993,7 +991,7 @@ def notify_jira(title, body, ctx):
     fields = {
         "project": {"key": env("JIRA_PROJECT_KEY")},
         "summary": title,
-        "description": fit(body, JIRA_LIMIT),
+        "description": limited_body(body, ctx, JIRA_LIMIT),
         "issuetype": {"name": env("JIRA_ISSUE_TYPE", "Task")},
         # Kept from before the rename until v2: Jira filters and automations
         # may match on it.
@@ -1098,7 +1096,7 @@ def notify_github_issue(title, body, ctx):
     let it trigger whatever picks up issues (a coding agent, a triage bot)."""
     # The mention is kept whole after any cut: it is what triggers a bot.
     suffix = f"\n\n{env('ISSUE_MENTION')}" if env("ISSUE_MENTION") else ""
-    body = fit(body, GITHUB_ISSUE_LIMIT - len(suffix)) + suffix
+    body = limited_body(body, ctx, GITHUB_ISSUE_LIMIT - len(suffix)) + suffix
     # The body goes on stdin: as an argument it could pass Linux's 128 KiB
     # limit for one argument (65,000 characters of 3-byte text).
     cmd = ["gh", "issue", "create", "--title", title, "--body-file", "-"]
@@ -1613,21 +1611,56 @@ def create_fix_pr(findings, triage):
 
 # -------------------------------------------------------------------- main --
 
-def notification_body(findings, triage, pr_url, prompt_text):
+def notification_body(findings, triage, pr_url, prompt_text, prompt_first=False):
     """The message every channel sends. The fix PR link comes first, because
-    fit() cuts long messages from the end and it must survive the cut."""
+    fit() cuts long messages from the end and it must survive the cut. The
+    agent prompt comes last, unless prompt_first puts it before the list (see
+    limited_body)."""
     parts = []
     if pr_url:
         parts.append(f"Fix pull request: {pr_url}")
     if triage:
         parts.append(triage.strip())
+    if prompt_text and prompt_first:
+        parts.append(prompt_text)
+    if triage or (prompt_text and prompt_first):
+        # Also keeps the list from reading as part of a prompt above it.
         parts.append("Matched advisories:")
     parts.append(plain_summary(findings))
     if RUN_URL:
         parts.append(f"Workflow run: {RUN_URL}")
-    if prompt_text:
+    if prompt_text and not prompt_first:
         parts.append(prompt_text)
     return "\n\n".join(parts)
+
+
+def prompt_pointer():
+    """Stands in for an agent prompt that a message has no room for. The run
+    summary always has the prompt whole."""
+    return ("The prompt for a coding agent is too long for this message: "
+            f"see the run summary{f' ({RUN_URL})' if RUN_URL else ''}.")
+
+
+# Room kept for the start of the list after a prompt moved above it: a few
+# advisory lines and the truncation note.
+PROMPT_LIST_ROOM = 1000
+
+
+def limited_body(body, ctx, limit):
+    """body cut to limit characters for a channel with a size limit (Jira, a
+    GitHub issue). fit() cuts from the end, where the agent prompt is, and a
+    cut prompt would hand an agent part of the list as if it were all of it.
+    So when body does not fit, the prompt moves above the list whole, or, if
+    that would leave too little room for the list, is replaced by a pointer
+    to the run summary. The list is what gets cut."""
+    prompt = ctx.get("agent_prompt")
+    if len(body) <= limit or not prompt or not body.endswith(prompt):
+        return fit(body, limit)
+    args = (ctx["findings"], ctx.get("triage"), ctx.get("pr_url"))
+    moved = notification_body(*args, prompt, prompt_first=True)
+    if moved.index(prompt) + len(prompt) + PROMPT_LIST_ROOM > limit:
+        moved = notification_body(*args, prompt_pointer(), prompt_first=True)
+    return fit(moved, limit)
 
 
 def agent_prompt(findings):
