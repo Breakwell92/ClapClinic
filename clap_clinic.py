@@ -493,8 +493,14 @@ GIT_HIDDEN_ENV = {
 
 
 def git(*args):
+    """Runs git with no hooks, from wherever core.hooksPath points (husky
+    sets it inside the repo, where an AI fix can write), so no repo code
+    runs during the action's commit or push."""
     child_env = {k: v for k, v in os.environ.items() if k not in GIT_HIDDEN_ENV}
-    return subprocess.run(["git", *args], capture_output=True, text=True, env=child_env)
+    return subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", *args],
+        capture_output=True, text=True, env=child_env,
+    )
 
 
 def read_json(path):
@@ -1074,9 +1080,10 @@ def git_settings_paths():
     so finding them does not run git on settings the AI may have changed."""
     dirs = {git("rev-parse", "--git-dir").stdout.strip() or ".git",
             git("rev-parse", "--git-common-dir").stdout.strip() or ".git"}
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     paths = [os.path.expanduser("~/.gitconfig"),
-             os.path.expanduser("~/.config/git/config"),
-             os.path.expanduser("~/.config/git/attributes")]
+             os.path.join(xdg, "git", "config"),
+             os.path.join(xdg, "git", "attributes")]
     for d in sorted(dirs):
         paths += [os.path.join(d, "config"), os.path.join(d, "config.worktree"),
                   os.path.join(d, "hooks"), os.path.join(d, "info")]

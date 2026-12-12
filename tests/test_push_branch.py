@@ -132,11 +132,52 @@ class GitEnvironmentTest(ClapClinicTestCase):
         # The caller's environment is untouched.
         self.assertEqual(os.environ["GH_TOKEN"], TOKEN)
 
+    def test_git_runs_with_hooks_turned_off(self):
+        with mock.patch.object(self.cc.subprocess, "run") as run:
+            self.cc.git("commit", "-m", "x")
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[:3], ["git", "-c", "core.hooksPath=/dev/null"])
+        self.assertEqual(argv[3:], ["commit", "-m", "x"])
+
+    def test_push_runs_with_hooks_turned_off(self):
+        with mock.patch.object(self.cc.subprocess, "run") as run:
+            self.cc.push_branch("b")
+        argv = run.call_args.args[0]
+        self.assertIn("core.hooksPath=/dev/null", argv[:argv.index("push")])
+
     def test_push_still_sends_the_token_without_it_in_gits_environment(self):
         with mock.patch.object(self.cc.subprocess, "run") as run:
             self.cc.push_branch("b")
         self.assertNotIn("GH_TOKEN", run.call_args.kwargs["env"])
         self.assertTrue(any(BASIC in arg for arg in run.call_args.args[0]))
+
+
+class GitSettingsPathsTest(ClapClinicTestCase):
+    def paths(self, git_dir, common_dir, **env):
+        os.environ.update(env)
+
+        def fake_git(*args):
+            out = {"--git-dir": git_dir, "--git-common-dir": common_dir}[args[1]]
+            return subprocess.CompletedProcess(args, 0, stdout=out + "\n", stderr="")
+
+        with mock.patch.object(self.cc, "git", side_effect=fake_git):
+            return self.cc.git_settings_paths()
+
+    def test_worktree_watches_both_its_own_and_the_common_git_dir(self):
+        paths = self.paths("/repo/.git/worktrees/wt", "/repo/.git", HOME="/home/u")
+        for d in ("/repo/.git/worktrees/wt", "/repo/.git"):
+            for name in ("config", "config.worktree", "hooks", "info"):
+                self.assertIn(os.path.join(d, name), paths)
+
+    def test_user_config_follows_xdg_config_home(self):
+        paths = self.paths(".git", ".git", HOME="/home/u", XDG_CONFIG_HOME="/xdg")
+        self.assertIn("/home/u/.gitconfig", paths)
+        self.assertIn("/xdg/git/config", paths)
+        self.assertIn("/xdg/git/attributes", paths)
+
+    def test_user_config_defaults_to_home_config(self):
+        paths = self.paths(".git", ".git", HOME="/home/u")
+        self.assertIn("/home/u/.config/git/config", paths)
 
 
 if __name__ == "__main__":
