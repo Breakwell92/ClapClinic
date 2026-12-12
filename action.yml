@@ -162,9 +162,9 @@ inputs:
     default: ""
   slack-max-length:
     description: >
-      Longest Slack message, in characters, before the list is cut with a link
-      to the run. Default 3000 for Workflow Builder triggers and 39000 for
-      incoming webhooks.
+      Longest Slack message, in characters (200 to 39000), before it is cut
+      with a link to the run. Default 2500 for Workflow Builder triggers and
+      39000 for incoming webhooks.
     default: ""
   slack-mention:
     description: >

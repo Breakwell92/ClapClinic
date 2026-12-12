@@ -809,7 +809,10 @@ SLACK_LIMIT = 39000
 # A Slack Workflow Builder trigger passes text into a workflow's message step,
 # which rejects far less than an incoming webhook does (about 3,000 characters
 # per text block), and fails inside Slack where this action cannot see it.
-SLACK_WORKFLOW_LIMIT = 3000
+# The default leaves room for the user's own wording around the variables.
+SLACK_WORKFLOW_LIMIT = 2500
+# Packages listed by name in the Slack overview; the rest are counted.
+SLACK_PACKAGES_LIMIT = 10
 JIRA_LIMIT = 32000
 GITHUB_ISSUE_LIMIT = 65000
 
@@ -853,9 +856,81 @@ def is_slack_workflow(url):
     """True for a Slack Workflow Builder webhook trigger, as opposed to a
     classic incoming webhook (hooks.slack.com/services/...)."""
     parsed = urllib.parse.urlparse(url)
-    return (parsed.hostname or "").lower() == "hooks.slack.com" and (
+    return parsed.hostname in ("hooks.slack.com", "hooks.slack-gov.com") and (
         parsed.path.startswith("/triggers/") or parsed.path.startswith("/workflows/")
     )
+
+
+SEVERITY_BANDS = ("malicious", "critical", "high", "moderate", "low", "unknown")
+
+
+def severity_band(f):
+    """Maps a finding's severity (a GitHub rating such as HIGH, or "CVSS 9.8"
+    for advisories that only carry a score) to one of SEVERITY_BANDS."""
+    if f.get("malicious"):
+        return "malicious"
+    value = str(f.get("severity") or "").strip().lower()
+    if value.startswith("cvss"):
+        try:
+            score = float(value[4:].strip())
+        except ValueError:
+            return "unknown"
+        return ("critical" if score >= 9 else "high" if score >= 7
+                else "moderate" if score >= 4 else "low" if score > 0 else "unknown")
+    if value == "medium":
+        return "moderate"
+    return value if value in SEVERITY_BANDS else "unknown"
+
+
+def slack_overview(findings, triage, pr_url, prompt_text):
+    """A short Slack message: counts by severity, then the AI triage if there
+    is one, or else one line per affected package, most urgent first. The
+    full list goes to the run summary and the other channels instead. The fix
+    PR link comes before the long part, so a cut from the end keeps it."""
+    counts = {}
+    for f in findings:
+        band = severity_band(f)
+        counts[band] = counts.get(band, 0) + 1
+    exploited = sum(1 for f in findings if f.get("known_exploited"))
+    tally = ([f"{exploited} actively exploited"] if exploited else []) + [
+        f"{counts[band]} {band}" for band in SEVERITY_BANDS if counts.get(band)
+    ]
+    parts = [" · ".join(tally)] if tally else []
+    if pr_url:
+        parts.append(f"Fix pull request: {pr_url}")
+    if triage:
+        parts.append(triage.strip())
+    else:
+        # Findings are already sorted most urgent first, so a package's first
+        # finding fixes its place in the list.
+        packages = {}
+        for f in findings:
+            packages.setdefault((f["lockfile"], f["package"], f["installed_version"]), []).append(f)
+        lines = []
+        for (lockfile, package, version), group in list(packages.items())[:SLACK_PACKAGES_LIMIT]:
+            band = next((b for b in SEVERITY_BANDS if any(severity_band(f) == b for f in group)),
+                        "unknown")
+            direct = ", direct" if any(f.get("direct_dependency") for f in group) else ""
+            notes = [f"{len(group)} advisor{'y' if len(group) == 1 else 'ies'}"]
+            kev = sum(1 for f in group if f.get("known_exploited"))
+            if kev:
+                notes.append(f"{kev} actively exploited")
+            if band == "malicious":
+                notes.append("REPORTED AS MALWARE: remove it")
+            elif band != "unknown":
+                notes.append(f"worst {band}")
+            if any(f.get("new_dependency") for f in group):
+                notes.append("newly added")
+            lines.append(f"• {package} {version} ({lockfile}{direct}): {', '.join(notes)}")
+        more = len(packages) - SLACK_PACKAGES_LIMIT
+        if more > 0:
+            lines.append(f"…and {more} more package{'' if more == 1 else 's'}")
+        parts.append("Most urgent:\n" + "\n".join(lines))
+    if RUN_URL:
+        parts.append(f"Full list and details: {RUN_URL}")
+    if prompt_text:
+        parts.append(prompt_text)
+    return "\n\n".join(parts)
 
 
 def notify_slack(title, body, ctx):
@@ -864,12 +939,16 @@ def notify_slack(title, body, ctx):
     limit = SLACK_MAX_LENGTH or (SLACK_WORKFLOW_LIMIT if workflow else SLACK_LIMIT)
     mention = env("SLACK_MENTION")
     prefix = f"{mention} " if mention else ""
-    payload = {"text": fit(f"{prefix}*{title}*\n\n{body}", limit)}
+    summary = slack_overview(ctx.get("findings") or [], ctx.get("triage"), ctx.get("pr_url"),
+                             ctx.get("agent_prompt"))
+    payload = {"text": fit(f"{prefix}*{title}*\n\n{summary}", limit)}
     if workflow:
         # Workflow Builder can only use top-level keys as variables, and they
         # are all text. Empty strings rather than null, so every declared
-        # variable is always present.
+        # variable is always present. summary is text without the mention
+        # and title, for a message that places {title} itself.
         payload.update({
+            "summary": fit(summary, limit),
             "title": title,
             "repository": REPO,
             "count": str(len(ctx.get("findings") or [])),

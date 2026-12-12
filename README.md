@@ -240,15 +240,25 @@ changed.
 
 - **Jira**: `jira-assignee-account-id` and `jira-labels`, for automations that
   act on assignment or labels.
-- **Slack**: `slack-mention` to ping a person or bot.
+- **Slack**: `slack-mention` to ping a person or bot. Slack gets a short
+  overview rather than the full list: counts by severity, the fix pull
+  request, then the AI triage or one line per affected package (most urgent
+  first, up to 10), and a link to the run for the details.
   `slack-webhook-url` can also be a Workflow Builder webhook trigger
   (`hooks.slack.com/triggers/...`). Its message step takes far less text than
-  an incoming webhook, so the message is cut to 3000 characters with a link
-  to the run (change it with `slack-max-length`). The trigger also gets these
-  text variables, which you can declare in the trigger and place in the
-  message: `text` (the whole message), `title`, `repository`, `count`,
-  `run_url` and `pull_request_url` (empty when there is none). A message
-  step that fails inside Slack is not reported back to the action.
+  an incoming webhook, so the message is cut to 2500 characters with a link
+  to the run (change it from 200 to 39000 with `slack-max-length`). The
+  trigger also gets these text variables, which you can declare in the
+  trigger and place in the message:
+  - `text`: the whole message, mention and title included. Use it alone.
+  - `title` and `summary`: the title, and the message without the mention
+    and title, for a message that lays out `{title}` itself.
+  - `repository`, `count`, `run_url` and `pull_request_url` (empty when
+    there is none).
+
+  Keep the wording you add around the variables short: the message step's
+  own limit (about 3000 characters) counts it too. A message step that fails
+  inside Slack is not reported back to the action.
 - **GitHub issue**: `issue-assignees`, `issue-labels`, `issue-mention`.
 - **Webhook**: the findings as JSON to any URL, including the agent prompt.
 - **Google Sheets**: one row per finding as a running log.
