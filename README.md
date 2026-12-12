@@ -67,14 +67,14 @@ With no AI configured it still works and sends the plain list.
 | `example-org-workflow.yml` | One workflow that watches every repo in an organisation. |
 | `example-config.json` | Sample `.github/git-swabbed.json` settings file. |
 | `installer/gh-git-swabbed` | GitHub CLI extension that sets the action up in a repo. |
+| `installer/README.md` | The extension repo's README. |
+| `.github/workflows/split-installer.yml` | Copies `installer/` to `Breakwell92/gh-git-swabbed`. |
 
 ## Publishing the action
 
 The action is published from this repo, `Breakwell92/GitSwabbed`, and
 workflows refer to it as `Breakwell92/GitSwabbed@v1`; the examples and the
-installer already do. That works once the first release is tagged `v1`; until
-then, and until `Breakwell92/gh-git-swabbed` exists for the installer, these
-names do not resolve. To run your own copy, put `action.yml` and
+installer already do. To run your own copy, put `action.yml` and
 `git_swabbed.py` at the root of your own repo, tag a release `v1`, and use
 `<owner>/<repo>@v1` instead. For a private repo, allow access from other
 repos in its Actions settings.
@@ -129,11 +129,13 @@ requests, then:
 
 It will not overwrite an existing setup unless run with `--force`.
 
-To publish the installer, put `installer/gh-git-swabbed` at the root of a
-separate repo named `gh-git-swabbed` (here `Breakwell92/gh-git-swabbed`) and
-keep it executable. It sets up `Breakwell92/GitSwabbed@v1`; set
-`GIT_SWABBED_ACTION` when running it to use another copy. It has been tested
-locally with a stand-in for the CLI, not yet as an installed extension.
+The GitHub CLI installs extensions only from a repo named `gh-<name>` with
+an executable of that name at its root, so the installer is published from
+`Breakwell92/gh-git-swabbed`. Edit it here, in `installer/`: the
+`split-installer.yml` workflow copies that folder to the extension repo on
+every push to `main` that changes it, and `gh extension upgrade git-swabbed`
+picks the change up. It sets up `Breakwell92/GitSwabbed@v1`; set
+`GIT_SWABBED_ACTION` when running it to use another copy.
 
 ### Across a whole organisation
 

@@ -1,0 +1,97 @@
+# Copies installer/ to the root of Breakwell92/gh-git-swabbed, the repo the
+# GitHub CLI installs the extension from (gh needs a repo named gh-<name> with
+# an executable of that name at its root). Edit the installer here only: each
+# push to main that touches installer/ makes the extension repo's files match
+# installer/, file modes included, in one commit that repeats the source
+# commit's message. Files added to the extension repo directly are removed by
+# the next copy, so anything it should hold (a LICENSE, say) goes in
+# installer/. It only ever adds commits; it never force-pushes.
+#
+# Needs the Actions secret INSTALLER_REPO_TOKEN: a fine-grained token with
+# access to gh-git-swabbed only and Contents: read and write. Without it the
+# job warns and does nothing. The extension repo may start empty.
+name: Split installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "installer/**"
+      - ".github/workflows/split-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: split-installer
+  cancel-in-progress: false
+
+jobs:
+  split:
+    name: Copy installer/ to gh-git-swabbed
+    # Only main is published, also when run by hand from another branch.
+    if: github.repository == 'Breakwell92/GitSwabbed' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check the token is set
+        id: token
+        env:
+          PAT: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: |
+          if [ -z "$PAT" ]; then
+            echo "::warning::INSTALLER_REPO_TOKEN is not set, so the installer was not copied to Breakwell92/gh-git-swabbed."
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.token.outputs.set == 'true'
+        with:
+          persist-credentials: false
+      - name: Copy installer/ to gh-git-swabbed
+        if: steps.token.outputs.set == 'true'
+        env:
+          PAT: ${{ secrets.INSTALLER_REPO_TOKEN }}
+          EXTENSION_REPO_URL: https://github.com/Breakwell92/gh-git-swabbed.git
+        run: |
+          set -euo pipefail
+          src="$GITHUB_WORKSPACE"
+          work="$RUNNER_TEMP/gh-git-swabbed"
+          rm -rf "$work"
+          git init -q -b main "$work"
+          cd "$work"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # git asks this helper for the token, which stays in the environment:
+          # it is never written to disk, put in a URL or printed. The empty
+          # entry first drops any helper configured outside this repo.
+          git config credential.helper ""
+          # shellcheck disable=SC2016 # $PAT is expanded when git runs the helper
+          git config --add credential.helper '!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$PAT"; }; f'
+          git remote add origin "$EXTENSION_REPO_URL"
+          # Start from the extension repo's main, or from nothing if it is empty.
+          set +e
+          git ls-remote --exit-code --heads origin main > /dev/null
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            git fetch -q --depth=1 origin main
+            git reset -q FETCH_HEAD
+          elif [ "$rc" -ne 2 ]; then
+            echo "::error::Could not read Breakwell92/gh-git-swabbed. Check INSTALLER_REPO_TOKEN can read and write its contents."
+            exit 1
+          fi
+          # The work tree is empty, so files no longer in installer/ are deleted.
+          cp -a "$src/installer/." .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "gh-git-swabbed already matches installer/."
+            exit 0
+          fi
+          { git -C "$src" log -1 --format=%B "$GITHUB_SHA"
+            echo "Copied from Breakwell92/GitSwabbed@$GITHUB_SHA"
+          } | git commit -q -F -
+          git push -q origin HEAD:main
+          echo "Pushed $(git rev-parse --short HEAD) to Breakwell92/gh-git-swabbed."

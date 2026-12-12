@@ -139,6 +139,9 @@ jobs:
           "$RUNNER_TEMP/actionlint" -no-color \
             .github/workflows/example-workflow.yml \
             .github/workflows/example-org-workflow.yml
+      - name: actionlint the installer split workflow
+        run: |
+          "$RUNNER_TEMP/actionlint" -no-color .github/workflows/split-installer.yml
       - name: Parse action.yml
         run: |
           python3 -m pip install --disable-pip-version-check pyyaml==6.0.3
