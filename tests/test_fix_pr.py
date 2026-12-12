@@ -238,5 +238,39 @@ class AiFixGitSettingsTest(FixPrTestCase):
         self.assertEqual(self.git_after_ai(), [])
 
 
+class AiFixLimitTest(FixPrTestCase):
+    """A first run can report hundreds of findings; the AI fix prompt gets
+    only the most urgent AI_FINDINGS_LIMIT of them."""
+
+    env = dict(FixPrTestCase.env, AI_FIX="true", AI_PROVIDER="claude-code",
+               AI_API_KEY="ai-key")
+
+    def setUp(self):
+        super().setUp()
+        os.environ["HOME"] = self.tmpdir
+        os.makedirs(os.path.join(".git", "hooks"))
+
+    def test_ai_fix_prompt_is_capped(self):
+        limit = self.cc.AI_FINDINGS_LIMIT
+        findings = []
+        for n in range(limit + 5):
+            f = dict(self.lock_finding, key=f"GHSA-{n:04d}|left-pad", id=f"GHSA-{n:04d}")
+            findings.append(f)
+        prompts = []
+
+        def fake_claude(instruction, prompt, tools):
+            prompts.append(prompt)
+            return "Changed package.json."
+
+        keys = {f["key"] for f in findings}
+        with mock.patch.object(self.cc, "run_claude", side_effect=fake_claude), \
+                mock.patch.object(self.cc, "remaining_keys", side_effect=[keys, set()]):
+            self.cc.create_fix_pr(findings, None)
+        self.assertEqual(len(prompts), 1)
+        self.assertIn('"GHSA-0000"', prompts[0])
+        self.assertIn(f'"GHSA-{limit - 1:04d}"', prompts[0])
+        self.assertNotIn(f'"GHSA-{limit:04d}"', prompts[0])
+
+
 if __name__ == "__main__":
     unittest.main()

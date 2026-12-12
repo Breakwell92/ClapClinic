@@ -602,6 +602,12 @@ Findings (JSON):
 """
 
 
+# The most findings sent to an AI in one prompt. A first run can report
+# hundreds, which would pass a model's context limit; findings are sorted
+# most urgent first, so the cut keeps the ones that matter most.
+AI_FINDINGS_LIMIT = 30
+
+
 def ai_triage(findings):
     provider, model, key = env("AI_PROVIDER").lower(), env("AI_MODEL"), env("AI_API_KEY")
     if provider == "claude-code":
@@ -614,7 +620,7 @@ def ai_triage(findings):
     drop = {"key"}
     if env("AI_CODE_CONTEXT", "true").lower() != "true":
         drop |= {"usages", "usage_count"}  # keep source lines out of the prompt
-    slim = [{k: v for k, v in f.items() if k not in drop} for f in findings]
+    slim = [{k: v for k, v in f.items() if k not in drop} for f in findings[:AI_FINDINGS_LIMIT]]
     prompt = PROMPT.format(repo=REPO, findings=json.dumps(slim, indent=1))
     base = env("AI_BASE_URL").rstrip("/")
 
@@ -1194,7 +1200,7 @@ def create_fix_pr(findings, triage):
     ai_summary = None
     todo = [f for f in fixable if still is not None and f["key"] in still]
     if todo and ai_fix_enabled():
-        slim = [{k: v for k, v in f.items() if k != "key"} for f in todo]
+        slim = [{k: v for k, v in f.items() if k != "key"} for f in todo[:AI_FINDINGS_LIMIT]]
         settings = git_settings_paths()
         before = git_settings_state(settings)
         ai_error = None
@@ -1431,7 +1437,7 @@ def main():
     set_output("findings-count", len(findings))
     if not findings:
         if baseline:
-            print(f"No advisories affect {REPO}.")
+            print(f"No advisories affect {REPO} that were not already reported.")
         else:
             print(f"No new advisories in the last {LOOKBACK_DAYS} day(s) affect {REPO}.")
         save_seen(seen)
@@ -1460,6 +1466,9 @@ def main():
         triage = ai_triage(findings)
     except Exception as e:  # never let an AI outage swallow a security alert
         print(f"::warning::AI triage failed, sending the plain list instead: {e}")
+    if triage and len(findings) > AI_FINDINGS_LIMIT:
+        triage = (f"{triage.rstrip()}\n\n(AI triage covers the {AI_FINDINGS_LIMIT} most urgent "
+                  f"of {len(findings)} advisories; the full list follows.)")
 
     pr_url = None
     if env("CREATE_PR").lower() == "true":
@@ -1501,8 +1510,24 @@ def main():
     if failed:
         return 1
     if env("FAIL_ON_FINDINGS").lower() == "true":
-        return 1
+        # Old advisories a baseline reports do not fail the job: the cache
+        # is only saved when the job succeeds, so failing would make every
+        # later run a first run that reports all of them again.
+        if any(reported_without_baseline(f) for f in findings):
+            return 1
+        print("fail-on-findings: only advisories older than the lookback were found "
+              "by this baseline scan, so the job does not fail.")
     return 0
+
+
+def reported_without_baseline(f):
+    """True if a normal run would have reported this finding too: it is not
+    from a baseline, is malware, is in a new dependency, or was published
+    within the lookback (to the day, so a finding near the edge counts)."""
+    if not f.get("baseline") or f.get("malicious") or f.get("new_dependency"):
+        return True
+    cutoff = (NOW - timedelta(days=LOOKBACK_DAYS)).date().isoformat()
+    return bool(f.get("published")) and f["published"] >= cutoff
 
 
 if __name__ == "__main__":

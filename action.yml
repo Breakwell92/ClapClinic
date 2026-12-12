@@ -42,7 +42,9 @@ inputs:
       when there is no package snapshot from an earlier run: the first run,
       or after the cache was lost (7 days without a run). Later runs go back
       to new advisories and new dependencies. "false" never does this. "true"
-      does it on every run while set, so use it once to re-baseline.
+      does it on every run while set, so use it once to re-baseline. With
+      create-pr, the fix pull request on a baseline scan covers every
+      fixable advisory found.
     default: ""
   images:
     description: >
@@ -60,7 +62,10 @@ inputs:
     description: Directory to scan for lockfiles (searched recursively).
     default: "."
   fail-on-findings:
-    description: Set to "true" to make the job fail when new advisories are found.
+    description: >
+      Set to "true" to make the job fail when new advisories are found. On a
+      baseline scan, advisories older than lookback-days do not fail the job,
+      so the next run is not a first run again.
     default: ""
   osv-scanner-version:
     description: >-
@@ -237,7 +242,7 @@ inputs:
 
 outputs:
   findings-count:
-    description: Number of new advisories found on this run.
+    description: Number of advisories reported on this run (on a baseline scan, every current one not already reported).
     value: ${{ steps.watch.outputs.findings-count }}
   pr-url:
     description: URL of the fix pull request, if one was opened.

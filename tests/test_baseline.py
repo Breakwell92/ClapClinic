@@ -119,7 +119,7 @@ class FirstRunTest(BaselineTestCase):
         self.reload()
         self.assertEqual(self.run_main()[1], sorted([FRESH, UNDATED]))
 
-    def test_failed_delivery_reports_everything_again_next_time(self):
+    def test_failed_delivery_fails_the_run_and_marks_nothing_seen(self):
         # The run fails, so actions/cache keeps nothing and the next run is
         # a first run again. Nothing is marked seen either.
         def fail(url, data, headers=None):
@@ -205,6 +205,78 @@ class BaselineSettingTest(BaselineTestCase):
             self.reload(CONFIG_FILE=config)
         self.assertEqual(self.cc.BASELINE, "false")
         self.assertEqual(self.cc.CONFIG_ERRORS, [])
+
+
+class FailOnFindingsTest(BaselineTestCase):
+    def outcome(self, seen=(), **settings):
+        self.reload(FAIL_ON_FINDINGS="true", **settings)
+        self.cc.save_seen({f"{key}|left-pad": FIXED_NOW.isoformat() for key in seen})
+        self.reload(FAIL_ON_FINDINGS="true", **settings)
+        code, reported, _, _ = self.run_main()
+        return code, reported
+
+    def test_old_advisories_on_a_first_run_do_not_fail_the_job(self):
+        # Failing would stop actions/cache saving the snapshot, so every run
+        # would be a first run reporting them all again.
+        code, reported = self.outcome(seen=[FRESH])
+        self.assertEqual(reported, sorted([OLD, UNDATED]))
+        self.assertEqual(code, 0)
+        self.assertTrue(self.snapshot_exists())
+
+    def test_a_fresh_advisory_on_a_first_run_still_fails_the_job(self):
+        code, reported = self.outcome()
+        self.assertIn(FRESH, reported)
+        self.assertEqual(code, 1)
+
+    def test_normal_run_still_fails(self):
+        code, reported = self.outcome(BASELINE="false")
+        self.assertEqual((code, reported), (1, [FRESH]))
+
+    def test_malware_and_new_dependencies_count_on_a_baseline(self):
+        base = {"baseline": True, "published": "2022-03-01", "malicious": False,
+                "new_dependency": False}
+        self.assertFalse(self.cc.reported_without_baseline(base))
+        self.assertTrue(self.cc.reported_without_baseline({**base, "malicious": True}))
+        self.assertTrue(self.cc.reported_without_baseline({**base, "new_dependency": True}))
+        self.assertFalse(self.cc.reported_without_baseline({**base, "published": ""}))
+        edge = (FIXED_NOW - timedelta(days=7)).date().isoformat()
+        self.assertTrue(self.cc.reported_without_baseline({**base, "published": edge}))
+        self.assertTrue(self.cc.reported_without_baseline({**base, "baseline": False}))
+
+
+class AiTriageLimitTest(BaselineTestCase):
+    def test_triage_gets_the_most_urgent_findings_and_says_so(self):
+        self.reload(AI_PROVIDER="anthropic", AI_MODEL="model", AI_API_KEY="key")
+        limit = self.cc.AI_FINDINGS_LIMIT
+        findings = [{"key": f"K{n}", "id": f"GHSA-{n:04d}"} for n in range(limit + 3)]
+        sent = []
+
+        def post(url, data, headers=None):
+            sent.append(data)
+            return {"content": [{"type": "text", "text": "Triage."}]}
+
+        with mock.patch.object(self.cc, "post_json", post):
+            self.assertEqual(self.cc.ai_triage(findings), "Triage.")
+        prompt = sent[0]["messages"][0]["content"]
+        self.assertIn('"GHSA-0000"', prompt)
+        self.assertIn(f'"GHSA-{limit - 1:04d}"', prompt)
+        self.assertNotIn(f'"GHSA-{limit:04d}"', prompt)
+
+    def test_main_notes_the_cut_in_the_triage(self):
+        many = os.path.join(self.state, "many.json")
+        vulns = [{"id": f"GHSA-many-{n:04d}", "summary": "Old", "published": "2022-03-01T00:00:00Z"}
+                 for n in range(self.cc.AI_FINDINGS_LIMIT + 2)]
+        with open(many, "w") as f:
+            json.dump({"results": [{"source": {"path": "/github/workspace/package-lock.json"},
+                                    "packages": [{"package": {"name": "left-pad", "version": "1.0.0",
+                                                              "ecosystem": "npm"},
+                                                  "vulnerabilities": vulns}]}]}, f)
+        self.reload(SCAN_FILE=many, AI_PROVIDER="anthropic", AI_MODEL="model", AI_API_KEY="key")
+        with mock.patch.object(self.cc, "ai_triage", return_value="Triage."):
+            payload = self.run_main()[3]
+        limit = self.cc.AI_FINDINGS_LIMIT
+        self.assertIn(f"Triage.\n\n(AI triage covers the {limit} most urgent of {limit + 2} "
+                      "advisories; the full list follows.)", payload["text"])
 
 
 class MainImageBaselineTest(BaselineTestCase):
