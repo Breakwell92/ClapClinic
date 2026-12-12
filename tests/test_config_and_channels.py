@@ -1,6 +1,7 @@
 """Offline tests for the config file rules and notification channel selection."""
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -213,8 +214,21 @@ class SelectChannelsTest(unittest.TestCase):
         self.assertEqual(chosen, ["slack"])
         self.assertEqual(
             errors,
-            ["Channel 'jira' is selected but these are not set: JIRA_EMAIL, JIRA_API_TOKEN"],
+            ["Channel 'jira' is selected but these inputs are not set: jira-email, jira-api-token"],
         )
+
+    def test_missing_settings_are_named_by_inputs_that_set_them(self):
+        # action.yml maps each input to the env var the script reads; the
+        # error must name an input that really sets that var.
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "action.yml")) as f:
+            mapped = dict(re.findall(r"\n        ([A-Z][A-Z0-9_]*): \$\{\{ inputs\.([a-z0-9-]+) \}\}", f.read()))
+        cc = load_git_swabbed(self, {})
+        names = [v for required, _ in cc.CHANNELS.values() for v in required]
+        self.assertIn("GH_TOKEN", names)
+        for var in names:
+            with self.subTest(var):
+                self.assertEqual(cc.input_name(var), mapped.get(var))
 
     def test_explicit_list_errors_on_unknown_names(self):
         chosen, errors = self.select("slack,teams", SLACK_WEBHOOK_URL="x")
