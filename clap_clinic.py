@@ -1205,7 +1205,8 @@ def main():
     # Saved before notifying. That is safe only because actions/cache keeps
     # .clap-clinic just when the job succeeds: if every channel fails the run
     # exits 1, nothing is cached, and the next run still sees these packages
-    # as new. Keep it that way if the cache step changes.
+    # as new. Keep it that way if the cache step changes. (continue-on-error
+    # on the action's step would break this: the job would still succeed.)
     if packages is not None:
         try:
             save_packages(packages)

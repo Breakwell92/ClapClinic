@@ -273,7 +273,7 @@ class ScanImagesNewDependencyTest(ClapClinicTestCase):
         changed = self.scan({"image alpine:3.18": [["Alpine:v3.19", "openssl", "3.1.0-r0"]]})
         self.assertEqual(ids(changed), [OLD_IMAGE_ADVISORY, FRESH_IMAGE_ADVISORY])
 
-    def test_digest_and_registry_port_are_handled(self):
+    def test_old_entry_under_a_digest_counts_as_the_same_image(self):
         old = {"image alpine@sha256:abc": [["Alpine:v3.19", "openssl", "3.1.4-r0"]]}
         self.assertEqual(ids(self.scan(old)), [FRESH_IMAGE_ADVISORY])
 
