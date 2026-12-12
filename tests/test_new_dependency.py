@@ -122,6 +122,17 @@ class NewDependencyLookbackTest(unittest.TestCase):
         _, found = self.found({"NEW_DEPENDENCY_LOOKBACK": "1"})
         self.assertEqual(found, ["GHSA-age3-0000-0001"])
 
+    def test_more_than_a_century_means_all(self):
+        cc, found = self.found({"NEW_DEPENDENCY_LOOKBACK": "999999"})
+        self.assertIsNone(cc.NEW_DEPENDENCY_LOOKBACK_DAYS)
+        self.assertEqual(cc.CONFIG_ERRORS, [])
+        self.assertEqual(len(found), 3)
+
+    def test_a_century_is_still_a_number(self):
+        cc, found = self.found({"NEW_DEPENDENCY_LOOKBACK": "36500"})
+        self.assertEqual(cc.NEW_DEPENDENCY_LOOKBACK_DAYS, 36500)
+        self.assertEqual(len(found), 3)
+
     def test_all_is_case_insensitive(self):
         cc, _ = self.found({"NEW_DEPENDENCY_LOOKBACK": "ALL"})
         self.assertIsNone(cc.NEW_DEPENDENCY_LOOKBACK_DAYS)
@@ -217,28 +228,17 @@ class MainNewDependencyTest(ClapClinicTestCase):
         self.assertEqual(self.cc.load_packages(), {lock(): [["PyPI", "requests", "2.19.0"]]})
         self.assertEqual(self.run_main(deliver=True)[:2], (0, 0))
 
-    def test_undelivered_advisory_is_retried_next_run(self):
-        # Nobody was told, so the package must still count as new next time.
+    def test_failed_delivery_fails_the_run(self):
+        # The run must fail so actions/cache keeps the previous snapshot and
+        # the next run still sees the package as new.
         self.cc.save_packages({lock(): [["PyPI", "requests", "2.18.0"]]})
         self.assertEqual(self.run_main(deliver=False)[:2], (1, 1))
         self.assertEqual(self.cc.load_seen(), {})
-        self.assertEqual(self.cc.load_packages(), {lock(): []})
-        self.assertEqual(self.run_main(deliver=True)[:2], (0, 1))
-        self.assertEqual(self.run_main(deliver=True)[:2], (0, 0))
 
-    def test_no_channel_keeps_retrying(self):
+    def test_no_channel_reports_the_old_advisory_once(self):
         self.cc.save_packages({lock(): [["PyPI", "requests", "2.18.0"]]})
-        self.assertEqual(self.run_main()[1], 1)
-        self.assertEqual(self.run_main()[1], 1)
-
-    def test_undelivered_fresh_advisory_does_not_drop_its_package(self):
-        # Only new-dependency findings are taken out of the snapshot.
-        self.cc.SCAN_FILE = fixture("fresh.json")
-        fresh_lock = os.path.relpath("/github/workspace/package-lock.json")
-        self.cc.save_packages({fresh_lock: [["npm", "left-pad", "1.0.0"]]})
-        self.assertEqual(self.run_main(deliver=False)[:2], (1, 1))
-        self.assertEqual(self.cc.load_packages(), {fresh_lock: [["npm", "left-pad", "1.0.0"]]})
-
+        self.assertEqual(self.run_main()[:2], (0, 1))
+        self.assertEqual(self.run_main()[:2], (0, 0))
 
 class ScanImagesNewDependencyTest(ClapClinicTestCase):
     # image.json: openssl 3.1.4-r0 with a 2026-12-09 advisory and a 2021 one.
@@ -265,6 +265,32 @@ class ScanImagesNewDependencyTest(ClapClinicTestCase):
 
     def test_no_snapshot_only_reports_the_fresh_advisory(self):
         self.assertEqual(ids(self.scan(None)), [FRESH_IMAGE_ADVISORY])
+
+    def test_new_tag_compares_with_the_old_tag_of_the_same_image(self):
+        # Bumping a tag only makes the packages that changed new.
+        same = self.scan({"image alpine:3.18": [["Alpine:v3.19", "openssl", "3.1.4-r0"]]})
+        self.assertEqual(ids(same), [FRESH_IMAGE_ADVISORY])
+        changed = self.scan({"image alpine:3.18": [["Alpine:v3.19", "openssl", "3.1.0-r0"]]})
+        self.assertEqual(ids(changed), [OLD_IMAGE_ADVISORY, FRESH_IMAGE_ADVISORY])
+
+    def test_digest_and_registry_port_are_handled(self):
+        old = {"image alpine@sha256:abc": [["Alpine:v3.19", "openssl", "3.1.4-r0"]]}
+        self.assertEqual(ids(self.scan(old)), [FRESH_IMAGE_ADVISORY])
+
+    def test_another_image_does_not_count_as_the_same(self):
+        old = {"image other/alpine:3.19": [["Alpine:v3.19", "openssl", "3.1.4-r0"]]}
+        self.assertEqual(ids(self.scan(old)), [OLD_IMAGE_ADVISORY, FRESH_IMAGE_ADVISORY])
+
+    def test_image_repository(self):
+        for label, repository in [
+            ("image alpine:3.19", "alpine"),
+            ("image alpine", "alpine"),
+            ("image ghcr.io:443/org/app:1.2", "ghcr.io:443/org/app"),
+            ("image ghcr.io:443/org/app", "ghcr.io:443/org/app"),
+            ("image org/app:1.2@sha256:abc", "org/app"),
+        ]:
+            with self.subTest(label=label):
+                self.assertEqual(self.cc.image_repository(label), repository)
 
     def test_check_off_only_reports_the_fresh_advisory(self):
         self.cc.NEW_DEPENDENCY_CHECK = False
