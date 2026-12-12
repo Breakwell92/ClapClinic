@@ -821,6 +821,8 @@ SLACK_LIMIT = 39000
 SLACK_WORKFLOW_LIMIT = 2500
 # Packages listed by name in the Slack overview; the rest are counted.
 SLACK_PACKAGES_LIMIT = 10
+# Advisories listed in a Jira or GitHub issue; the run has the rest.
+ISSUE_FINDINGS_LIMIT = 5
 JIRA_LIMIT = 32000
 GITHUB_ISSUE_LIMIT = 65000
 
@@ -891,11 +893,8 @@ def severity_band(f):
     return value if value in SEVERITY_BANDS else "unknown"
 
 
-def slack_overview(findings, triage, pr_url, prompt_text, prompt_fits=True):
-    """A short Slack message: counts by severity, then the AI triage if there
-    is one, or else one line per affected package, most urgent first. The
-    full list goes to the run summary and the other channels instead. The fix
-    PR link comes before the long part, so a cut from the end keeps it."""
+def severity_tally(findings):
+    """For example "2 critical · 5 high. 1 actively exploited." """
     counts = {}
     for f in findings:
         band = severity_band(f)
@@ -907,6 +906,58 @@ def slack_overview(findings, triage, pr_url, prompt_text, prompt_fits=True):
     exploited = sum(1 for f in findings if f.get("known_exploited"))
     if exploited:
         tally += f". {exploited} actively exploited."
+    return tally
+
+
+def issue_overview(findings, triage, pr_url, prompt_text, prompt_fits=True):
+    """The body of a Jira or GitHub issue: counts by severity, the fix PR, the
+    AI triage, the ISSUE_FINDINGS_LIMIT most urgent advisories, then a link to
+    the run for the rest, and the agent prompt whole (or a pointer to the run
+    summary). Without a run link (outside GitHub Actions) every advisory is
+    listed, as there is nowhere else to read them."""
+    tally = severity_tally(findings)
+    parts = [f"{len(findings)} advisor{'y' if len(findings) == 1 else 'ies'}: {tally}"]
+    if pr_url:
+        parts.append(f"Fix pull request: {pr_url}")
+    if triage:
+        parts.append(triage.strip())
+    # The findings come most urgent first (malware, actively exploited, new,
+    # then by exploit probability); severity breaks ties among the rest, so a
+    # critical advisory with no exploit score is not left out.
+    ranked = sorted(findings, key=lambda f: (
+        not f.get("malicious"), not f.get("known_exploited", False),
+        SEVERITY_BANDS.index(severity_band(f)),
+    ))
+    shown = ranked[:ISSUE_FINDINGS_LIMIT] if RUN_URL else findings
+    more = len(findings) - len(shown)
+    heading = (f"Most urgent {len(shown)} of {len(findings)}:" if more
+               else "Advisories:")
+    parts.append(f"{heading}\n{plain_summary(shown)}")
+    if RUN_URL:
+        parts.append(f"{f'…and {more} more. ' if more else ''}Full list and details: {RUN_URL}")
+    if prompt_text:
+        # A cut prompt would hand an agent part of the list as if it were all
+        # of it, so it goes in whole or not at all.
+        parts.append(prompt_text if prompt_fits else prompt_pointer())
+    return "\n\n".join(parts)
+
+
+def issue_body(ctx, limit):
+    """issue_overview cut to limit characters, with the agent prompt whole or
+    replaced by a pointer, never cut."""
+    args = (ctx.get("findings") or [], ctx.get("triage"), ctx.get("pr_url"), ctx.get("agent_prompt"))
+    body = issue_overview(*args)
+    if len(body) > limit:
+        body = issue_overview(*args, prompt_fits=False)
+    return fit(body, limit)
+
+
+def slack_overview(findings, triage, pr_url, prompt_text, prompt_fits=True):
+    """A short Slack message: counts by severity, then the AI triage if there
+    is one, or else one line per affected package, most urgent first. The
+    full list goes to the run summary and the other channels instead. The fix
+    PR link comes before the long part, so a cut from the end keeps it."""
+    tally = severity_tally(findings)
     parts = [tally] if tally else []
     if pr_url:
         parts.append(f"Fix pull request: {pr_url}")
@@ -991,7 +1042,9 @@ def notify_jira(title, body, ctx):
     fields = {
         "project": {"key": env("JIRA_PROJECT_KEY")},
         "summary": title,
-        "description": limited_body(body, ctx, JIRA_LIMIT),
+        # A short overview, like Slack's: body (the full list) goes to the
+        # run summary, email and the webhook.
+        "description": issue_body(ctx, JIRA_LIMIT),
         "issuetype": {"name": env("JIRA_ISSUE_TYPE", "Task")},
         # Kept from before the rename until v2: Jira filters and automations
         # may match on it.
@@ -1096,7 +1149,7 @@ def notify_github_issue(title, body, ctx):
     let it trigger whatever picks up issues (a coding agent, a triage bot)."""
     # The mention is kept whole after any cut: it is what triggers a bot.
     suffix = f"\n\n{env('ISSUE_MENTION')}" if env("ISSUE_MENTION") else ""
-    body = limited_body(body, ctx, GITHUB_ISSUE_LIMIT - len(suffix)) + suffix
+    body = issue_body(ctx, GITHUB_ISSUE_LIMIT - len(suffix)) + suffix
     # The body goes on stdin: as an argument it could pass Linux's 128 KiB
     # limit for one argument (65,000 characters of 3-byte text).
     cmd = ["gh", "issue", "create", "--title", title, "--body-file", "-"]
@@ -1611,25 +1664,19 @@ def create_fix_pr(findings, triage):
 
 # -------------------------------------------------------------------- main --
 
-def notification_body(findings, triage, pr_url, prompt_text, prompt_first=False):
+def notification_body(findings, triage, pr_url, prompt_text):
     """The message every channel sends. The fix PR link comes first, because
-    fit() cuts long messages from the end and it must survive the cut. The
-    agent prompt comes last, unless prompt_first puts it before the list (see
-    limited_body)."""
+    fit() cuts long messages from the end and it must survive the cut."""
     parts = []
     if pr_url:
         parts.append(f"Fix pull request: {pr_url}")
     if triage:
         parts.append(triage.strip())
-    if prompt_text and prompt_first:
-        parts.append(prompt_text)
-    if triage or (prompt_text and prompt_first):
-        # Also keeps the list from reading as part of a prompt above it.
         parts.append("Matched advisories:")
     parts.append(plain_summary(findings))
     if RUN_URL:
         parts.append(f"Workflow run: {RUN_URL}")
-    if prompt_text and not prompt_first:
+    if prompt_text:
         parts.append(prompt_text)
     return "\n\n".join(parts)
 
@@ -1639,28 +1686,6 @@ def prompt_pointer():
     summary always has the prompt whole."""
     return ("The prompt for a coding agent is too long for this message: "
             f"see the run summary{f' ({RUN_URL})' if RUN_URL else ''}.")
-
-
-# Room kept for the start of the list after a prompt moved above it: a few
-# advisory lines and the truncation note.
-PROMPT_LIST_ROOM = 1000
-
-
-def limited_body(body, ctx, limit):
-    """body cut to limit characters for a channel with a size limit (Jira, a
-    GitHub issue). fit() cuts from the end, where the agent prompt is, and a
-    cut prompt would hand an agent part of the list as if it were all of it.
-    So when body does not fit, the prompt moves above the list whole, or, if
-    that would leave too little room for the list, is replaced by a pointer
-    to the run summary. The list is what gets cut."""
-    prompt = ctx.get("agent_prompt")
-    if len(body) <= limit or not prompt or not body.endswith(prompt):
-        return fit(body, limit)
-    args = (ctx["findings"], ctx.get("triage"), ctx.get("pr_url"))
-    moved = notification_body(*args, prompt, prompt_first=True)
-    if moved.index(prompt) + len(prompt) + PROMPT_LIST_ROOM > limit:
-        moved = notification_body(*args, prompt_pointer(), prompt_first=True)
-    return fit(moved, limit)
 
 
 def agent_prompt(findings):

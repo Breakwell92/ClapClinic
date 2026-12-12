@@ -247,12 +247,9 @@ that matter as inputs in the central workflow.
 | Claude Code with an API key | `ai-provider: claude-code` with `ai-api-key` | Agent, as above. |
 
 `agent-prompt: true` adds a ready-made investigation prompt to each
-notification, for handing the work to a coding agent of your own. The prompt
-is never cut. When a Jira issue (32,000 characters) or GitHub issue (65,000)
-would be too long, the prompt moves above the list of advisories, and the
-list is cut instead, ending with a link to the run. If even that leaves no
-room, a pointer to the run summary, which always has the prompt, takes its
-place.
+notification, for handing the work to a coding agent of your own. It covers
+the 30 most urgent advisories, and is never cut: if a message has no room for
+it, a pointer to the run summary, which always has it, takes its place.
 
 ## Fix pull requests
 
@@ -299,6 +296,11 @@ changed.
   own limit (about 3000 characters) counts it too. A message step that fails
   inside Slack is not reported back to the action.
 - **GitHub issue**: `issue-assignees`, `issue-labels`, `issue-mention`.
+- **Jira and GitHub issues** get a short overview rather than the full list:
+  the count by severity, the fix pull request, the AI triage, the 5 most
+  urgent advisories (malware, then actively exploited, then by severity),
+  how many more there are with a link to the run, and the agent prompt.
+  Outside GitHub Actions, with no run to link to, every advisory is listed.
 - **Webhook**: the findings as JSON to any URL, including the agent prompt.
   Its `event` is `clap_clinic.findings`, kept from before the rename until
   v2.
@@ -329,8 +331,8 @@ changed.
   reports that its reply stopped early (the length limit, a content filter,
   a refusal), the triage is marked as cut short or incomplete; an empty reply
   falls back to the plain list. The workflow run summary, email, webhook and Google Sheets get
-  every finding; Slack, Jira and GitHub issue messages are cut to fit each
-  service's size limit and link to the run for the rest.
+  every finding; Slack, Jira and GitHub issues get a short overview that
+  links to the run for the rest.
 - The Google Sheets log has a "New dependency" column at the end (column O).
   A sheet that already had a header row does not get the new heading: type
   "New dependency" into O1.
