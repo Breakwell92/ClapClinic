@@ -13,6 +13,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import load_clap_clinic
 
 
+# Credentials, the addresses they are sent to, and settings needed before the
+# script runs. None of these may ever come from the config file.
+EXPECTED_INPUT_ONLY = {
+    "ai-api-key", "claude-code-oauth-token", "github-token", "slack-webhook-url",
+    "webhook-url", "webhook-auth-header", "jira-api-token", "smtp-password",
+    "google-service-account-json", "ai-base-url", "jira-base-url", "smtp-host",
+    "repository", "scan-path", "osv-scanner-version", "config-file",
+}
+
+
 class ConfigFileTestCase(unittest.TestCase):
     def write_config(self, content):
         """Writes a config file outside the test's working directory and
@@ -37,8 +47,13 @@ class LoadConfigFileTest(ConfigFileTestCase):
         self.assertIn(path, cc.CONFIG_ERRORS[0])
         self.assertNotIn("SLACK_WEBHOOK_URL", os.environ)
 
+    def test_input_only_list_is_unchanged(self):
+        # Written out here so that moving a credential out of INPUT_ONLY
+        # (letting a committed config file set it) fails a test.
+        self.assertEqual(load_clap_clinic(self).INPUT_ONLY, EXPECTED_INPUT_ONLY)
+
     def test_every_input_only_key_is_rejected(self):
-        for key in sorted(load_clap_clinic(self).INPUT_ONLY):
+        for key in sorted(EXPECTED_INPUT_ONLY):
             with self.subTest(key=key):
                 cc, _ = self.load({key: "from-the-file"})
                 self.assertEqual(len(cc.CONFIG_ERRORS), 1)
@@ -51,8 +66,10 @@ class LoadConfigFileTest(ConfigFileTestCase):
         self.assertNotIn("LOOKBACK_DAYZ", os.environ)
 
     def test_rejected_keys_do_not_stop_valid_ones(self):
-        cc, _ = self.load({"slack-webhook-url": "x", "nope": 1, "ai-model": "a-model"})
+        cc, path = self.load({"slack-webhook-url": "x", "nope": 1, "ai-model": "a-model"})
         self.assertEqual(len(cc.CONFIG_ERRORS), 2)
+        self.assertIn("'slack-webhook-url' cannot be set in the config file", cc.CONFIG_ERRORS[0])
+        self.assertEqual(cc.CONFIG_ERRORS[1], f"{path}: unknown setting 'nope'")
         self.assertEqual(os.environ.get("AI_MODEL"), "a-model")
 
     def test_file_value_is_used_when_input_is_not_set(self):
