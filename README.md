@@ -258,8 +258,10 @@ changed.
   A sheet that already had a header row does not get the new heading: type
   "New dependency" into O1.
 - Malware reports can be false positives; check a fresh one before acting.
-- The action versions used (`actions/checkout@v4`, `actions/cache@v4`) have
-  not been checked against the latest releases.
+- The action pins `actions/cache` v6.1.0, and the examples and installer pin
+  `actions/checkout` v7.0.1, each by commit SHA so a moved tag cannot change
+  them. Both run on Node.js 24, so self-hosted runners need Actions Runner
+  2.327.1 or later.
 
 ## Ideas not built yet
 
