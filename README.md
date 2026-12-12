@@ -300,7 +300,7 @@ changed.
 - **Jira and GitHub issues** get a short overview rather than the full list:
   the count by severity, the fix pull request, the AI triage, the 5 most
   urgent advisories (those still needing work before those the pull request
-  fixes; then malware, actively exploited, new before old on a first run,
+  fixes; then malware, actively exploited, new before old on a first or baseline run,
   and severity),
   how many more there are with a link to the run, and the agent prompt.
   Outside GitHub Actions, with no run to link to, every advisory is listed.

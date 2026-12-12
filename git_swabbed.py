@@ -965,10 +965,11 @@ def issue_body(ctx, limit):
     if len(body) > limit:
         body = issue_overview(*args, prompt_fits=False)
     if len(body) > limit:
-        # Still too long: outside Actions, where every advisory is listed, or
-        # with a very long triage. Cut the list by the excess.
-        listing = len(issue_overview(*args, prompt_fits=False, list_room=10**9))
-        rest = len(body) - listing
+        # Still too long: outside Actions, where every advisory is listed.
+        # Cut only the list, to the room the other parts leave (measured with
+        # an empty list), so the pointer after it survives. A triage too long
+        # on its own still falls to the final fit().
+        rest = len(issue_overview(*args, prompt_fits=False, list_room=0))
         body = issue_overview(*args, prompt_fits=False, list_room=limit - rest)
     return fit(body, limit)
 

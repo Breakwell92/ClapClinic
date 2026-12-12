@@ -170,13 +170,20 @@ class PromptTest(IssueTestCase):
 
     def test_outside_actions_the_list_is_cut_and_the_pointer_kept(self):
         self.cc.RUN_URL = ""
-        fs = findings(400)
-        sent = self.jira(self.ctx(fs, prompt=True))
-        self.assertLessEqual(len(sent), 32000)
-        self.assertGreater(len(sent), 32000 - 400)
-        self.assertNotIn(HEADER, sent)
-        self.assertTrue(sent.endswith("... truncated.\n\nThe prompt for a coding agent is too "
-                                      "long for this message: see the run summary."))
+        pointer = ("The prompt for a coding agent is too long for this message: "
+                   "see the run summary.")
+        for size in range(100, 260, 7):
+            fs = findings(400)
+            for f in fs:
+                f["summary"] = "x" * size
+            for name, sent in self.both(self.ctx(fs, prompt=True)).items():
+                limit = {"jira": 32000, "github-issue": 65000}[name]
+                with self.subTest(size=size, channel=name):
+                    self.assertLessEqual(len(sent), limit)
+                    self.assertGreater(len(sent), limit - 400)
+                    self.assertNotIn(HEADER, sent)
+                    self.assertEqual(sent.count("... truncated."), 1)
+                    self.assertTrue(sent.endswith(f"... truncated.\n\n{pointer}"))
 
     def test_the_pointer_has_no_link_outside_actions(self):
         self.cc.RUN_URL = ""
