@@ -226,7 +226,8 @@ that matter as inputs in the central workflow.
 - **`fail-on-findings`** fails the job whenever something is reported, so
   nothing is cached and the same alert repeats on every run: a recent
   advisory until it is older than `lookback-days`, and an old advisory in a
-  new dependency until it is fixed.
+  new dependency until it is fixed. The job's error says how many
+  advisories made it fail.
 - **`fail-on-findings` on a first run** fails the job only for what a normal
   run would report (a recent advisory, malware or a new dependency), so the
   cache is still saved. While one of those is present, each run fails, the
