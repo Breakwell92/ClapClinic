@@ -81,6 +81,20 @@ class RemainingKeysTest(ClapClinicTestCase):
         self.assertIn("TAIL-MARKER", printed)
         self.assertNotIn("HEAD-MARKER", printed)
 
+    def test_failed_scan_stderr_cannot_start_a_workflow_command(self):
+        stderr = "scan failed\n::error file=x::injected\r\n::add-mask::secret\n100% done"
+        keys, printed = self.rescan(2, None, stderr=stderr)
+        self.assertIsNone(keys)
+        lines = printed.splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("::warning::"))
+        self.assertIn("%0A::error file=x::injected%0D%0A::add-mask::secret%0A100%25 done", lines[0])
+
+    def test_null_results_returns_none(self):
+        keys, printed = self.rescan(0, {"results": None})
+        self.assertIsNone(keys)
+        self.assertIn("::warning::", printed)
+
     def test_exit_0_without_a_results_key_returns_none(self):
         keys, printed = self.rescan(0, {"experimental_config": {}})
         self.assertIsNone(keys)
