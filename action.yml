@@ -55,8 +55,10 @@ inputs:
     description: Set to "true" to make the job fail when new advisories are found.
     default: ""
   osv-scanner-version:
-    description: osv-scanner release tag to use (for example v2.0.0), or "latest".
-    default: latest
+    description: >-
+      osv-scanner release tag to use (for example v2.7.1), or "latest". The
+      download is checked against the release's SHA256SUMS either way.
+    default: v2.7.1
 
   # ---- AI (optional: leave blank to send the plain advisory list)
   # Two tiers, depending on how you connect:
@@ -262,12 +264,37 @@ runs:
         esac
         repo=https://github.com/google/osv-scanner/releases
         if [ "$OSV_VERSION" = "latest" ]; then
-          url="$repo/latest/download/osv-scanner_${os}_${arch}"
+          base="$repo/latest/download"
         else
-          url="$repo/download/${OSV_VERSION}/osv-scanner_${os}_${arch}"
+          base="$repo/download/${OSV_VERSION}"
         fi
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/osv-scanner" "$url"
+        name="osv-scanner_${os}_${arch}"
+        dir="$RUNNER_TEMP/osv-scanner-download"
+        # A failed check leaves nothing behind, not even a binary from an
+        # earlier run, for a later step to pick up.
+        trap 'rm -rf "$dir"' EXIT
+        rm -rf "$dir" "$RUNNER_TEMP/osv-scanner"
+        mkdir -p "$dir"
+        curl -fsSL --retry 3 -o "$dir/$name" "$base/$name"
+        curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "$base/osv-scanner_SHA256SUMS"
+        # The line for this binary; "*name" is the binary-mode form.
+        expected=$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1 }' "$dir/SHA256SUMS")
+        if [ -z "$expected" ]; then
+          echo "::error::$name is not listed in the release's osv-scanner_SHA256SUMS"
+          exit 1
+        fi
+        if command -v sha256sum >/dev/null; then
+          actual=$(sha256sum "$dir/$name" | awk '{ print $1 }')
+        else
+          actual=$(shasum -a 256 "$dir/$name" | awk '{ print $1 }')
+        fi
+        if [ "$actual" != "$expected" ]; then
+          echo "::error::osv-scanner checksum mismatch for $name (expected $expected, got $actual)"
+          exit 1
+        fi
+        mv "$dir/$name" "$RUNNER_TEMP/osv-scanner"
         chmod +x "$RUNNER_TEMP/osv-scanner"
+        echo "Installed osv-scanner $OSV_VERSION ($name, sha256 $actual)"
 
     - name: Match known advisories against this repo's lockfiles
       shell: bash
@@ -276,7 +303,7 @@ runs:
       run: |
         set +e
         "$RUNNER_TEMP/osv-scanner" scan source --recursive --format json \
-          --output "$RUNNER_TEMP/osv-results.json" "$SCAN_PATH"
+          --output-file "$RUNNER_TEMP/osv-results.json" "$SCAN_PATH"
         code=$?
         # 0 = clean, 1 = vulnerabilities found, 128 = no lockfiles found
         if [ "$code" -ne 0 ] && [ "$code" -ne 1 ] && [ "$code" -ne 128 ]; then

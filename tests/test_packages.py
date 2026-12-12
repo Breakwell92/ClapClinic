@@ -168,7 +168,7 @@ class ScanImagesSnapshotTest(ClapClinicTestCase):
     def fake_run(self, returncode, write_report=True):
         def run(cmd, **kwargs):
             if write_report:
-                shutil.copy(fixture("image.json"), cmd[cmd.index("--output") + 1])
+                shutil.copy(fixture("image.json"), cmd[cmd.index("--output-file") + 1])
             return subprocess.CompletedProcess(cmd, returncode, "", "pull failed")
         return run
 
@@ -179,6 +179,21 @@ class ScanImagesSnapshotTest(ClapClinicTestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.cc.scan_images({}, packages, old)
         return packages
+
+    def test_image_scan_writes_its_report_with_output_file(self):
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+
+        with mock.patch.object(self.cc.subprocess, "run", run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.cc.scan_images({}, {}, None)
+        self.assertEqual(calls[0][:3], ["osv-scanner", "scan", "image"])
+        self.assertIn("--output-file", calls[0])
+        self.assertNotIn("--output", calls[0])
+        self.assertEqual(calls[0][-1], "alpine:3.19")
 
     def test_scanned_image_is_added_to_the_snapshot(self):
         self.assertEqual(

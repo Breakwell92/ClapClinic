@@ -246,7 +246,7 @@ class ScanImagesNewDependencyTest(ClapClinicTestCase):
 
     def scan(self, old, returncode=1):
         def run(cmd, **kwargs):
-            shutil.copy(fixture("image.json"), cmd[cmd.index("--output") + 1])
+            shutil.copy(fixture("image.json"), cmd[cmd.index("--output-file") + 1])
             return subprocess.CompletedProcess(cmd, returncode, "", "")
         with mock.patch.object(self.cc.subprocess, "run", run), \
                 contextlib.redirect_stdout(io.StringIO()):
