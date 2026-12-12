@@ -906,6 +906,12 @@ UPDATERS = {
 SAFE_NAME = re.compile(r"^[@A-Za-z0-9][A-Za-z0-9._/@-]*$")
 
 
+def workflow_data(text):
+    """Escapes text for the message of a workflow command such as
+    ::warning::, so a newline in it cannot start another command."""
+    return str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 def remaining_keys():
     """Re-runs the scanner and returns the 'id|package' keys still present,
     or None if that could not be checked."""
@@ -915,15 +921,30 @@ def remaining_keys():
     out = SCAN_FILE + ".after.json"
     if os.path.exists(out):
         os.remove(out)
-    subprocess.run(
+    scan = subprocess.run(
         [scanner, "scan", "source", "--recursive", "--format", "json",
          "--output", out, env("SCAN_PATH", ".")],
         capture_output=True, text=True,
     )
+    # 0 means no advisories and 1 means some were found; anything else is a
+    # failed scan, whose report (if any) must not be read as "all fixed".
+    if scan.returncode not in (0, 1):
+        print(
+            f"::warning::The re-scan after the fix failed (exit {scan.returncode}), "
+            "so the fixes cannot be confirmed: "
+            + workflow_data((scan.stderr or "").strip()[-400:])
+        )
+        return None
     try:
         with open(out) as f:
             report = json.load(f)
-    except (OSError, ValueError):
+        if not isinstance(report, dict) or not isinstance(report.get("results"), list):
+            raise ValueError("the report has no results list")
+    except (OSError, ValueError) as e:
+        print(
+            "::warning::Could not read the re-scan report, so the fixes cannot be confirmed: "
+            + workflow_data(e)
+        )
         return None
     keys = set()
     for result in report.get("results") or []:
