@@ -624,7 +624,8 @@ and installed version, the most serious issue (severity, and how likely it is \
 to be exploitable in a typical deployment, naming its advisory ID), whether \
 this repo uses it (rule 3), and the version to upgrade to. Do not list every \
 advisory. Malicious packages (rule 5) do not count toward the 5: name every \
-one of them as malware.
+one of them as malware, together in one line with one remove-and-rotate \
+instruction when there are several. If there is no malware, do not mention it.
 3. Where a finding has direct_dependency, usage_count or usages (lines from \
 this repo that reference the package), use them to say whether this repo is \
 likely to touch the vulnerable code, and say plainly when the usages do not \

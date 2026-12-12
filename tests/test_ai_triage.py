@@ -132,6 +132,8 @@ class AiTriageTest(ClapClinicTestCase):
         self.assertNotIn("under 300 words in total", prompt)
         # Malware is never squeezed out by the package cap.
         self.assertIn("do not count toward the 5", prompt)
+        self.assertIn("together in one line", prompt)
+        self.assertIn("If there is no malware, do not mention it", prompt)
         self.assertIn("most urgent after malware", prompt)
         # No "nothing was left out" line to contradict the coverage note.
         self.assertIn("otherwise write nothing about it", prompt)
