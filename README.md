@@ -96,9 +96,8 @@ Every secret and variable the examples and the installer use starts with
 `SWAB_` (`SWAB_SLACK_WEBHOOK_URL`, `SWAB_JIRA_API_TOKEN` and so on), so it
 won't clash with one your repo or organisation already has. The names are
 only suggestions: the workflow passes each secret to an input, so any name
-works. A workflow set up before v1.1.4 with the old unprefixed names needs
-no change. To switch, add the secret under the new name, then change it in
-the workflow.
+works, and older workflows with the old names need no change. To switch,
+add the secret under the new name, then change it in the workflow.
 
 ### Option 2: the GitHub CLI installer
 

@@ -9,6 +9,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUGGESTING = ["README.md", "example-workflow.yml", "example-org-workflow.yml",
               "installer/gh-git-swabbed"]
 REFERENCE = re.compile(r"\b(secrets|vars)\.([A-Za-z_][A-Za-z0-9_]*)")
+# secrets['NAME'] and vars["NAME"]
+BRACKETED = re.compile(r"\b(secrets|vars)\[\s*['\"]([^'\"]+)['\"]\s*\]")
+# Prose such as: add a `NAME` secret, the `NAME` variable, secret `NAME`
+PROSE = re.compile(r"`([A-Z][A-Z0-9_]*)`\s+(?:repository\s+|organi[sz]ation\s+)?(secret|variable)s?\b"
+                   r"|\b(secret|variable)s?\s+`([A-Z][A-Z0-9_]*)`")
 
 
 def read(path):
@@ -25,6 +30,20 @@ class SecretNameTest(unittest.TestCase):
                 with self.subTest(path=path, name=f"{kind}.{name}"):
                     self.assertTrue(name.startswith("SWAB_"))
         self.assertGreater(found, 20)  # the pattern still finds them
+
+    def test_no_name_is_suggested_with_bracket_syntax_unprefixed(self):
+        for path in SUGGESTING:
+            for kind, name in BRACKETED.findall(read(path)):
+                with self.subTest(path=path, name=f"{kind}[{name}]"):
+                    self.assertTrue(name.startswith("SWAB_"))
+
+    def test_names_the_readme_suggests_in_prose_start_with_swab(self):
+        text = read("README.md")
+        names = [m.group(1) or m.group(4) for m in PROSE.finditer(text)]
+        self.assertIn("SWAB_SLACK_WEBHOOK_URL", names)  # the pattern still finds them
+        for name in names:
+            with self.subTest(name=name):
+                self.assertTrue(name.startswith("SWAB_"))
 
     def test_the_installer_offers_to_set_exactly_the_secrets_it_writes(self):
         text = read("installer/gh-git-swabbed")
