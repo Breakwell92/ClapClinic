@@ -24,6 +24,17 @@ working on `@v1` with no changes:
 - The installer won't add a second workflow next to an old
   `.github/workflows/clap-clinic.yml`.
 
+Two things do change, so check any filters or rules that match on them:
+
+- Notification titles and fix pull request titles start with `GitSwabbed:`
+  instead of `Clap Clinic:`. That includes email subjects, Jira summaries,
+  GitHub issue titles and Slack's `title` and `text`.
+- Fix branches are named `git-swabbed/fix-…` instead of `clap-clinic/fix-…`.
+
+The redirect from the old repo name lasts only while no new repo takes the
+name `Breakwell92/ClapClinic`. Switch your workflows to
+`Breakwell92/GitSwabbed@v1` when you can.
+
 To switch to the new names, rename the config file and workflow file. Secret
 and variable names are your own choice, so the old ones can stay.
 

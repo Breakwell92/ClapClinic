@@ -1357,6 +1357,12 @@ def ai_fix_enabled():
     return True
 
 
+def is_state_file(path):
+    """The action's own state (the seen list and package snapshot), under its
+    current or its pre-rename folder: never part of a fix pull request."""
+    return path.startswith((".git-swabbed/", ".clap-clinic/"))
+
+
 def untracked():
     return set(git("ls-files", "--others", "--exclude-standard").stdout.splitlines())
 
@@ -1463,8 +1469,7 @@ def create_fix_pr(findings, triage):
     def changes():
         modified = git("diff", "--name-only").stdout.splitlines()
         new = sorted(
-            p for p in untracked() - untracked_before
-            if not p.startswith((".git-swabbed/", ".clap-clinic/"))
+            p for p in untracked() - untracked_before if not is_state_file(p)
         )
         return modified, new
 

@@ -278,13 +278,22 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .git-swabbed
-        key: git-swabbed-seen-${{ inputs.repository }}-${{ github.run_id }}
-        restore-keys: git-swabbed-seen-${{ inputs.repository }}-
+        # The / after the repository ends the prefix: with a - instead,
+        # org/app would also match org/app-web's list.
+        key: git-swabbed-seen-${{ inputs.repository }}/${{ github.run_id }}
+        restore-keys: git-swabbed-seen-${{ inputs.repository }}/
 
     # Before the rename from Clap Clinic the list was cached as .clap-clinic.
     # When there is no list under the new name yet, restore the old one and
     # move it, so nothing is reported twice. The cache step above saves it
     # under the new name at the end of the job.
+    # Old keys had no end marker after the repository, so in an org workflow
+    # this can pick up the list of a repo whose name starts with this one's
+    # (org/app-web for org/app). It runs once, and the worst case is the same
+    # as before the rename. If the restore above fails for a passing cache
+    # error while the old cache still exists (7 days after its last use),
+    # the old list is used for that run, and some advisories reported since
+    # the upgrade can be reported again.
     - name: Restore the list saved under the old name
       if: hashFiles('.git-swabbed/**') == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

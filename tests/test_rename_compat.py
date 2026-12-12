@@ -91,7 +91,8 @@ class OldCacheMigrationTest(unittest.TestCase):
         old = action_step("Restore the list saved under the old name")
         move = action_step("Move the old list to the new name")
         self.assertIn("path: .git-swabbed\n", new)
-        self.assertIn("restore-keys: git-swabbed-seen-${{ inputs.repository }}-\n", new)
+        self.assertIn("key: git-swabbed-seen-${{ inputs.repository }}/${{ github.run_id }}\n", new)
+        self.assertIn("restore-keys: git-swabbed-seen-${{ inputs.repository }}/\n", new)
         for step in (old, move):
             self.assertIn("if: hashFiles('.git-swabbed/**') == ''\n", step)
         # restore only: saving is left to the first step, under the new name
@@ -131,6 +132,53 @@ class OldCacheMigrationTest(unittest.TestCase):
 
     def test_nothing_to_move(self):
         self.assertEqual(self.run_move({}), {})
+
+
+class StateFolderTest(unittest.TestCase):
+    def test_state_files_under_either_name_stay_out_of_fix_prs(self):
+        cc = load_git_swabbed(self)
+        for path in (".git-swabbed/seen.json", ".git-swabbed/packages.json",
+                     ".clap-clinic/seen.json"):
+            self.assertTrue(cc.is_state_file(path), path)
+        for path in ("package-lock.json", ".github/git-swabbed.json", "src/.git-swabbed.py"):
+            self.assertFalse(cc.is_state_file(path), path)
+
+
+# Where the old name may still appear: the compatibility points and notes.
+OLD_NAME_ALLOWED = {
+    ".gitignore", "README.md", "action.yml", "git_swabbed.py",
+    "installer/gh-git-swabbed", "tests/test_rename_compat.py",
+    "tests/test_published_names.py",
+}
+
+
+class LeftoverNameTest(unittest.TestCase):
+    def test_the_old_name_is_only_where_it_is_kept_on_purpose(self):
+        try:
+            listed = subprocess.run(["git", "-C", ROOT, "ls-files", "-z"],
+                                    capture_output=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("needs git and a git checkout")
+        old = re.compile(r"clap[-_ ]?clinic", re.I)
+        for name in (n for n in listed.decode().split("\0") if n):
+            try:
+                with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+                    text = f.read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            with self.subTest(path=name):
+                if name not in OLD_NAME_ALLOWED:
+                    self.assertIsNone(old.search(text))
+
+    def test_the_code_names_it_only_in_the_kept_values(self):
+        with open(os.path.join(ROOT, "git_swabbed.py")) as f:
+            lines = [l.strip() for l in f if re.search(r"clap[-_ ]?clinic", l, re.I)]
+        allowed = ('CONFIG_OLD = ".github/clap-clinic.json"', '"labels": csv("JIRA_LABELS", "security,clap-clinic")',
+                   '"event": "clap_clinic.findings"', 'return path.startswith((".git-swabbed/", ".clap-clinic/"))',
+                   "# Kept from before")
+        for line in lines:
+            with self.subTest(line=line):
+                self.assertTrue(line.startswith(allowed) or "rename" in line, line)
 
 
 class InstallerOldWorkflowTest(unittest.TestCase):

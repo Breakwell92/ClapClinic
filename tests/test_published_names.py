@@ -27,7 +27,7 @@ class PublishedNamesTest(unittest.TestCase):
             self.skipTest("needs git and a git checkout")
         names = [n for n in listed.decode().split("\0") if n]
         self.assertIn("README.md", names)
-        pattern = re.compile(r"your-org/(gh-)?git-swabbed", re.I)
+        pattern = re.compile(r"your-org/(gh-)?(git-swabbed|clap-clinic)", re.I)
         for name in names:
             path = os.path.join(ROOT, name)
             if os.path.abspath(path) == os.path.abspath(__file__):
