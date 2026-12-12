@@ -1270,14 +1270,18 @@ def git_settings_state(paths):
     return state
 
 
-def fix_pr_title(resolved):
-    """Title for a fix pull request: the advisories it clears, and the
-    packages it updates (a package in two lockfiles counts twice, as it is
-    updated in each)."""
-    advisories = len(resolved)
+def fix_pr_title(resolved, verified=True):
+    """Title for a fix pull request. Advisories are counted by ID, so one
+    advisory against two installed versions counts once. Packages are counted
+    per lockfile, as a package in two lockfiles is updated in each. Without a
+    re-scan nothing is known to be fixed, so the title claims no fix."""
+    advisories = len({f["id"] for f in resolved})
     packages = len({(f["lockfile"], f["package"]) for f in resolved})
-    return (f"Clap Clinic: fix {advisories} advisor{'y' if advisories == 1 else 'ies'} "
-            f"in {packages} package{'' if packages == 1 else 's'}")
+    a = f"{advisories} advisor{'y' if advisories == 1 else 'ies'}"
+    p = f"{packages} package{'' if packages == 1 else 's'}"
+    if verified:
+        return f"Clap Clinic: fix {a} in {p}"
+    return f"Clap Clinic: update {p} for {a}"
 
 
 def create_fix_pr(findings, triage):
@@ -1429,7 +1433,7 @@ def create_fix_pr(findings, triage):
     must(push_branch(branch), "git push")
     cmd = [
         "gh", "pr", "create", "--head", branch,
-        "--title", fix_pr_title(resolved),
+        "--title", fix_pr_title(resolved, verified),
         "--body", "\n\n".join(body),
     ]
     if base and base != "HEAD":

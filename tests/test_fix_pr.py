@@ -109,6 +109,10 @@ class CreateFixPrTest(FixPrTestCase):
         self.assertEqual(self.title(), "Clap Clinic: fix 1 advisory in 1 package")
         self.assertEqual(self.updates, [{"package-lock.json": {"left-pad"}}])
 
+    def test_title_claims_no_fix_without_a_re_scan(self):
+        self.assertEqual(self.create([self.lock_finding], None), PR_URL)
+        self.assertEqual(self.title(), "Clap Clinic: update 1 package for 1 advisory")
+
     def test_branch_is_pushed_with_the_token_not_to_origin(self):
         self.create([self.lock_finding], set())
         pushes = [a for a in self.git_calls if "push" in a]
@@ -272,10 +276,10 @@ class AiFixLimitTest(FixPrTestCase):
         self.assertNotIn(f'"GHSA-{limit:04d}"', prompts[0])
 
 
-
 class FixPrTitleTest(ClapClinicTestCase):
-    def finding(self, package, lockfile="package-lock.json"):
-        return {"package": package, "lockfile": lockfile}
+    def finding(self, package, lockfile="package-lock.json", id=None):
+        self.n = getattr(self, "n", 0) + 1
+        return {"package": package, "lockfile": lockfile, "id": id or f"GHSA-{self.n}"}
 
     def test_one_advisory_in_one_package(self):
         self.assertEqual(self.cc.fix_pr_title([self.finding("lodash")]),
@@ -283,19 +287,30 @@ class FixPrTitleTest(ClapClinicTestCase):
 
     def test_advisories_are_counted_apart_from_packages(self):
         # Sandbox PR #1: 17 advisories, but only lodash and guzzle changed.
-        resolved = ([self.finding("lodash")] * 4
-                    + [self.finding("guzzlehttp/guzzle", "composer.lock")] * 13)
+        resolved = ([self.finding("lodash") for _ in range(4)]
+                    + [self.finding("guzzlehttp/guzzle", "composer.lock") for _ in range(13)])
         self.assertEqual(self.cc.fix_pr_title(resolved),
                          "Clap Clinic: fix 17 advisories in 2 packages")
 
     def test_several_advisories_in_one_package(self):
-        self.assertEqual(self.cc.fix_pr_title([self.finding("axios")] * 3),
+        self.assertEqual(self.cc.fix_pr_title([self.finding("axios") for _ in range(3)]),
                          "Clap Clinic: fix 3 advisories in 1 package")
 
     def test_a_package_in_two_lockfiles_counts_once_per_lockfile(self):
-        resolved = [self.finding("lodash"), self.finding("lodash", "web/package-lock.json")]
+        resolved = [self.finding("lodash", id="GHSA-x"),
+                    self.finding("lodash", "web/package-lock.json", id="GHSA-x")]
         self.assertEqual(self.cc.fix_pr_title(resolved),
-                         "Clap Clinic: fix 2 advisories in 2 packages")
+                         "Clap Clinic: fix 1 advisory in 2 packages")
+
+    def test_one_advisory_on_two_installed_versions_counts_once(self):
+        resolved = [self.finding("lodash", id="GHSA-x"), self.finding("lodash", id="GHSA-x")]
+        self.assertEqual(self.cc.fix_pr_title(resolved),
+                         "Clap Clinic: fix 1 advisory in 1 package")
+
+    def test_unverified_title_claims_no_fix(self):
+        resolved = [self.finding("lodash") for _ in range(4)]
+        self.assertEqual(self.cc.fix_pr_title(resolved, verified=False),
+                         "Clap Clinic: update 1 package for 4 advisories")
 
 
 if __name__ == "__main__":
