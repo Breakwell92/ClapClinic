@@ -30,7 +30,7 @@ class RemainingKeysTest(ClapClinicTestCase):
 
         def fake_run(cmd, **kwargs):
             self.calls.append(cmd)
-            out = cmd[cmd.index("--output") + 1]
+            out = cmd[cmd.index("--output-file") + 1]
             if raw is not None:
                 with open(out, "w") as f:
                     f.write(raw)
@@ -52,6 +52,8 @@ class RemainingKeysTest(ClapClinicTestCase):
         self.assertEqual(keys, PAIR_KEYS)
         self.assertNotIn("::warning::", printed)
         self.assertEqual(self.calls[0][:3], ["/usr/local/bin/osv-scanner", "scan", "source"])
+        self.assertIn("--output-file", self.calls[0])
+        self.assertNotIn("--output", self.calls[0])
 
     def test_exit_0_with_empty_results_returns_no_keys(self):
         # A clean re-scan: everything was fixed.

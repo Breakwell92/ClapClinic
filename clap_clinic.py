@@ -386,7 +386,7 @@ def scan_images(seen, packages=None, old_packages=None):
             continue
         out = f"{SCAN_FILE}.image{number}.json"
         result = subprocess.run(
-            [env("OSV_SCANNER"), "scan", "image", "--format", "json", "--output", out, image],
+            [env("OSV_SCANNER"), "scan", "image", "--format", "json", "--output-file", out, image],
             capture_output=True, text=True,
         )
         label = f"image {image}"
@@ -965,7 +965,7 @@ def remaining_keys():
         os.remove(out)
     scan = subprocess.run(
         [scanner, "scan", "source", "--recursive", "--format", "json",
-         "--output", out, env("SCAN_PATH", ".")],
+         "--output-file", out, env("SCAN_PATH", ".")],
         capture_output=True, text=True,
     )
     # 0 means no advisories and 1 means some were found; anything else is a
