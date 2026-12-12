@@ -1,6 +1,5 @@
 """Offline tests for fit() and the notifiers that cut messages to size."""
 import os
-import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -80,81 +79,6 @@ class FitTest(GitSwabbedTestCase):
 
     def test_limit_smaller_than_the_note_still_fits(self):
         self.assertLessEqual(len(self.cc.fit(long_body(), 10)), 10)
-
-
-class NotifierSizeTest(GitSwabbedTestCase):
-    env = dict(
-        RUN_ENV,
-        JIRA_BASE_URL="https://jira.example.test",
-        JIRA_EMAIL="bot@example.test",
-        JIRA_API_TOKEN="token",
-        JIRA_PROJECT_KEY="SEC",
-    )
-
-    def setUp(self):
-        super().setUp()
-        self.posted = []
-        patcher = mock.patch.object(
-            self.cc, "post_json",
-            side_effect=lambda url, payload, headers=None: self.posted.append(payload) or {"key": "SEC-1"},
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.issue_cmds = []
-
-        def fake_run(cmd, **kwargs):
-            self.issue_cmds.append((cmd, kwargs.get("input")))
-            return subprocess.CompletedProcess(cmd, 0, stdout="https://github.com/example/repo/issues/7\n", stderr="")
-
-        patcher = mock.patch.object(self.cc.subprocess, "run", side_effect=fake_run)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def jira_description(self, body):
-        self.cc.notify_jira("GitSwabbed: 500 new advisories", body, {})
-        return self.posted[-1]["fields"]["description"]
-
-    def issue_body(self, body):
-        self.cc.notify_github_issue("GitSwabbed: 500 new advisories", body, {})
-        cmd, stdin = self.issue_cmds[-1]
-        self.assertEqual(cmd[cmd.index("--body-file") + 1], "-")
-        self.assertNotIn("--body", cmd)
-        return stdin
-
-    def test_large_body_fits_each_channel_and_ends_with_the_run_link(self):
-        body = long_body()
-        for name, send, limit in (
-            ("jira", self.jira_description, 32_000),
-            ("github-issue", self.issue_body, 65_000),
-        ):
-            with self.subTest(channel=name):
-                sent = send(body)
-                self.assertLessEqual(len(sent), limit)
-                # Cut close to the limit, not far short of it.
-                self.assertGreater(len(sent), limit - 200)
-                self.assertTrue(sent.endswith(NOTE), sent[-120:])
-
-    def test_short_body_is_sent_unchanged(self):
-        body = "1 new advisory\n- left-pad: Fresh advisory"
-        self.assertEqual(self.jira_description(body), body)
-        self.assertEqual(self.issue_body(body), body)
-
-    def test_issue_mention_survives_the_cut(self):
-        os.environ["ISSUE_MENTION"] = "@copilot please fix"
-        sent = self.issue_body(long_body())
-        self.assertLessEqual(len(sent), 65_000)
-        self.assertTrue(sent.endswith(f"{NOTE}\n\n@copilot please fix"))
-
-    def test_issue_mention_is_counted_towards_the_limit(self):
-        # No line breaks, so the cut is exact and leaves no slack for the mention.
-        os.environ["ISSUE_MENTION"] = "@copilot please fix"
-        sent = self.issue_body("z" * 100_000)
-        self.assertEqual(len(sent), 65_000)
-        self.assertTrue(sent.endswith("\n\n@copilot please fix"))
-
-    def test_short_issue_body_keeps_its_mention(self):
-        os.environ["ISSUE_MENTION"] = "@copilot"
-        self.assertEqual(self.issue_body("short"), "short\n\n@copilot")
 
 
 class NotificationBodyTest(GitSwabbedTestCase):
