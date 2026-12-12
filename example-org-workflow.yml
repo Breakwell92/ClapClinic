@@ -27,6 +27,10 @@ jobs:
     steps:
       - name: List the repos
         id: list
+        # bash, not the default shell, turns on pipefail: if gh fails (a
+        # missing or expired token), this step fails instead of writing an
+        # empty list that would quietly skip every repo.
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.CLAP_CLINIC_ORG_TOKEN }}
           ORG: ${{ github.repository_owner }}
@@ -40,8 +44,9 @@ jobs:
 
   watch:
     needs: repos
-    # With no repos to watch (none found, or all archived or forks) the
-    # matrix would be empty, which fails the run; skip the job instead.
+    # With no repos to watch (all archived or forks) the matrix would be
+    # empty, which fails the run; skip the job instead. A failed list step
+    # still fails the run, since this if keeps the implicit success().
     if: needs.repos.outputs.list != '[]' && needs.repos.outputs.list != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
