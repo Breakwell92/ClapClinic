@@ -248,7 +248,9 @@ class MainSavesSnapshotTest(ClapClinicTestCase):
 class MainSavesSnapshotWithFindingsTest(ClapClinicTestCase):
     # fresh.json holds an advisory inside the lookback window. No channel is
     # configured, and the network is blocked so nothing leaves the test.
-    env = {"SCAN_FILE": fixture("fresh.json"), "LOOKBACK_DAYS": "7", "EXPLOIT_SIGNALS": "false"}
+    # baseline is off so the first run reports only the fresh advisory.
+    env = {"SCAN_FILE": fixture("fresh.json"), "LOOKBACK_DAYS": "7", "EXPLOIT_SIGNALS": "false",
+           "BASELINE": "false"}
 
     def test_snapshot_is_saved_on_a_run_with_findings(self):
         out = io.StringIO()

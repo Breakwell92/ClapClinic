@@ -36,6 +36,16 @@ inputs:
       How far back the new-dependency check looks: "all" (the default) or a
       number of days. A new package always gets at least lookback-days.
     default: ""
+  baseline:
+    description: >
+      "auto" (the default) reports every current advisory, whatever its age,
+      when there is no package snapshot from an earlier run: the first run,
+      or after the cache was lost (7 days without a run). Later runs go back
+      to new advisories and new dependencies. "false" never does this. "true"
+      does it on every run while set, so use it once to re-baseline. With
+      create-pr, the fix pull request on a baseline scan covers every
+      fixable advisory found.
+    default: ""
   images:
     description: >
       Container images to scan as well, comma separated, for example
@@ -52,7 +62,12 @@ inputs:
     description: Directory to scan for lockfiles (searched recursively).
     default: "."
   fail-on-findings:
-    description: Set to "true" to make the job fail when new advisories are found.
+    description: >
+      Set to "true" to make the job fail when new advisories are found. On a
+      baseline scan, advisories older than lookback-days do not fail the job,
+      so that the cache is saved. A failing job saves nothing, so while a
+      baseline scan also finds a fresh advisory or malware, each run is a
+      first run again and repeats the whole report.
     default: ""
   osv-scanner-version:
     description: >-
@@ -229,7 +244,7 @@ inputs:
 
 outputs:
   findings-count:
-    description: Number of new advisories found on this run.
+    description: Number of advisories reported on this run (on a baseline scan, every current one not already reported).
     value: ${{ steps.watch.outputs.findings-count }}
   pr-url:
     description: URL of the fix pull request, if one was opened.
@@ -322,6 +337,7 @@ runs:
         LOOKBACK_DAYS: ${{ inputs.lookback-days }}
         NEW_DEPENDENCY_CHECK: ${{ inputs.new-dependency-check }}
         NEW_DEPENDENCY_LOOKBACK: ${{ inputs.new-dependency-lookback }}
+        BASELINE: ${{ inputs.baseline }}
         FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         SCAN_FILE: ${{ runner.temp }}/osv-results.json
         SEEN_FILE: .clap-clinic/seen.json

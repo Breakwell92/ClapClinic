@@ -48,7 +48,7 @@ FILE_SETTINGS = {
     "slack-mention", "jira-project-key", "jira-issue-type", "jira-assignee-account-id",
     "jira-labels", "jira-email", "smtp-port", "smtp-username", "email-from", "email-to",
     "issue-assignees", "issue-labels", "issue-mention", "google-sheets-id",
-    "google-sheets-tab", "new-dependency-check", "new-dependency-lookback",
+    "google-sheets-tab", "new-dependency-check", "new-dependency-lookback", "baseline",
 }
 CONFIG_ERRORS = []
 
@@ -122,6 +122,21 @@ SEEN_FILE = env("SEEN_FILE", ".clap-clinic/seen.json")
 PACKAGES_FILE = env(
     "PACKAGES_FILE", os.path.join(os.path.dirname(SEEN_FILE), "packages.json")
 )
+
+
+def baseline_setting():
+    """Returns "auto", "true" or "false". auto reports every current advisory
+    when there is no package snapshot from an earlier run (the first run, or
+    after the cache was lost); true does so on this run whatever; false never
+    does."""
+    value = env("BASELINE", "auto").strip().lower()
+    if value in ("auto", "true", "false"):
+        return value
+    CONFIG_ERRORS.append(f"baseline must be 'auto', 'true' or 'false', not '{value}'; using 'auto'")
+    return "auto"
+
+
+BASELINE = baseline_setting()
 # WATCH_REPOSITORY differs from GITHUB_REPOSITORY when one central workflow
 # scans other repos in the organisation.
 REPO = env("WATCH_REPOSITORY") or env("GITHUB_REPOSITORY", "this repo")
@@ -240,12 +255,13 @@ def new_packages(old, current):
     return new
 
 
-def load_findings(seen, path=None, label=None, new=None):
+def load_findings(seen, path=None, label=None, new=None, baseline=False):
     """Reads one scanner report. label names the source when it is not a
     lockfile in the repo, for example a container image. new is the set of
     (source, name, version) that new_packages() found: advisories for those
     are reported whatever their age, or within new-dependency-lookback, and
-    flagged new_dependency."""
+    flagged new_dependency. baseline reports every advisory whatever its
+    publish date (seen and withdrawn ones still left out), flagged baseline."""
     path = path or SCAN_FILE
     try:
         with open(path) as f:
@@ -286,9 +302,9 @@ def load_findings(seen, path=None, label=None, new=None):
                 malicious = any(i.startswith("MAL-") for i in ids)
                 if vuln.get("withdrawn"):
                     continue
-                if not malicious and not published:
+                if not baseline and not malicious and not published:
                     continue
-                if not malicious and published < cutoff and not (
+                if not baseline and not malicious and published < cutoff and not (
                     is_new and (new_cutoff is None or published >= new_cutoff)
                 ):
                     continue
@@ -328,6 +344,7 @@ def load_findings(seen, path=None, label=None, new=None):
                         "details": (vuln.get("details") or "")[:1500],
                         "url": f"https://osv.dev/vulnerability/{vid}",
                         "new_dependency": is_new,
+                        "baseline": baseline,
                     }
                 )
     return findings
@@ -372,13 +389,14 @@ def find_new_packages(old, current, image_label=None):
         return None
 
 
-def scan_images(seen, packages=None, old_packages=None):
+def scan_images(seen, packages=None, old_packages=None, baseline=False):
     """Scans the container images named in the images setting. The scanner
     pulls each one with Docker and reads its OS and language packages; no
     container code is run. Each image's packages are added to packages when
     it is given; an image that cannot be scanned keeps its entry from
     old_packages, so the next run does not see all its packages as new.
-    Packages new since old_packages get the new-dependency check."""
+    Packages new since old_packages get the new-dependency check, and
+    baseline reports every advisory, as load_findings() does."""
     findings = []
     for number, image in enumerate(csv("IMAGES")):
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$", image):
@@ -406,7 +424,7 @@ def scan_images(seen, packages=None, old_packages=None):
                 packages[label] = old_packages[label]
         if scanned:
             new = find_new_packages(old_packages, snapshot, label)
-            findings += load_findings(seen, out, label, new)
+            findings += load_findings(seen, out, label, new, baseline)
     return findings
 
 
@@ -584,6 +602,12 @@ Findings (JSON):
 """
 
 
+# The most findings sent to an AI in one prompt. A first run can report
+# hundreds, which would pass a model's context limit; findings are sorted
+# most urgent first, so the cut keeps the ones that matter most.
+AI_FINDINGS_LIMIT = 30
+
+
 def ai_triage(findings):
     provider, model, key = env("AI_PROVIDER").lower(), env("AI_MODEL"), env("AI_API_KEY")
     if provider == "claude-code":
@@ -596,7 +620,7 @@ def ai_triage(findings):
     drop = {"key"}
     if env("AI_CODE_CONTEXT", "true").lower() != "true":
         drop |= {"usages", "usage_count"}  # keep source lines out of the prompt
-    slim = [{k: v for k, v in f.items() if k not in drop} for f in findings]
+    slim = [{k: v for k, v in f.items() if k not in drop} for f in findings[:AI_FINDINGS_LIMIT]]
     prompt = PROMPT.format(repo=REPO, findings=json.dumps(slim, indent=1))
     base = env("AI_BASE_URL").rstrip("/")
 
@@ -763,9 +787,15 @@ def notify_email(title, body, ctx):
         server.send_message(msg)
 
 
-def notification_title(findings):
+def notification_title(findings, baseline=None):
+    """baseline is None on a normal run, "first" on a first run and
+    "baseline" on a re-baseline asked for with baseline: true."""
     count = len(findings)
-    title = f"Clap Clinic: {count} new advisor{'y' if count == 1 else 'ies'} affecting {REPO}"
+    noun = f"advisor{'y' if count == 1 else 'ies'}"
+    if baseline:
+        title = f"Clap Clinic: {baseline} scan, {count} existing {noun} affecting {REPO}"
+    else:
+        title = f"Clap Clinic: {count} new {noun} affecting {REPO}"
     malware = sum(1 for f in findings if f.get("malicious"))
     if malware:
         title += f" ({malware} malicious package{'' if malware == 1 else 's'})"
@@ -1170,7 +1200,7 @@ def create_fix_pr(findings, triage):
     ai_summary = None
     todo = [f for f in fixable if still is not None and f["key"] in still]
     if todo and ai_fix_enabled():
-        slim = [{k: v for k, v in f.items() if k != "key"} for f in todo]
+        slim = [{k: v for k, v in f.items() if k != "key"} for f in todo[:AI_FINDINGS_LIMIT]]
         settings = git_settings_paths()
         before = git_settings_state(settings)
         ai_error = None
@@ -1385,7 +1415,15 @@ def main():
     # With no previous snapshot (first run, or the cache was evicted) nothing
     # counts as new.
     new = find_new_packages(old_packages, packages)
-    findings = load_findings(seen, new=new) + scan_images(seen, packages, old_packages)
+    # A first run reports every current advisory once, so existing debt shows
+    # up at install; the seen list stops repeats after that. Only a missing
+    # file counts as a first run: an unreadable one is not reported in full.
+    first_run = not os.path.exists(PACKAGES_FILE)
+    baseline = BASELINE == "true" or (BASELINE == "auto" and first_run)
+    if baseline:
+        print("Baseline scan: reporting every current advisory, whatever its age.")
+    findings = (load_findings(seen, new=new, baseline=baseline)
+                + scan_images(seen, packages, old_packages, baseline))
     # Saved before notifying. That is safe only because actions/cache keeps
     # .clap-clinic just when the job succeeds: if every channel fails the run
     # exits 1, nothing is cached, and the next run still sees these packages
@@ -1398,7 +1436,10 @@ def main():
             print(f"::warning::Could not save the package snapshot: {e}")
     set_output("findings-count", len(findings))
     if not findings:
-        print(f"No new advisories in the last {LOOKBACK_DAYS} day(s) affect {REPO}.")
+        if baseline:
+            print(f"No advisories affect {REPO} that were not already reported.")
+        else:
+            print(f"No new advisories in the last {LOOKBACK_DAYS} day(s) affect {REPO}.")
         save_seen(seen)
         return 1 if config_errors else 0
 
@@ -1408,10 +1449,15 @@ def main():
         except Exception as e:
             print(f"::warning::Could not add exploit signals: {e}")
 
+    # Most urgent first; on a baseline, what a normal run would report goes
+    # before old debt, so the AI (which gets the first few) sees it.
     findings.sort(key=lambda f: (
-        not f.get("malicious"), not f.get("known_exploited", False), -f.get("epss", 0)
+        not f.get("malicious"), not f.get("known_exploited", False),
+        not reported_without_baseline(f), -f.get("epss", 0),
     ))
-    title = notification_title(findings)
+    title = notification_title(
+        findings, ("first" if first_run else "baseline") if baseline else None
+    )
 
     try:
         add_code_context(findings)
@@ -1423,6 +1469,9 @@ def main():
         triage = ai_triage(findings)
     except Exception as e:  # never let an AI outage swallow a security alert
         print(f"::warning::AI triage failed, sending the plain list instead: {e}")
+    if triage and len(findings) > AI_FINDINGS_LIMIT:
+        triage = (f"{triage.rstrip()}\n\n(AI triage covers the {AI_FINDINGS_LIMIT} most urgent "
+                  f"of {len(findings)} advisories listed.)")
 
     pr_url = None
     if env("CREATE_PR").lower() == "true":
@@ -1464,8 +1513,24 @@ def main():
     if failed:
         return 1
     if env("FAIL_ON_FINDINGS").lower() == "true":
-        return 1
+        # Old advisories a baseline reports do not fail the job: the cache
+        # is only saved when the job succeeds, so failing would make every
+        # later run a first run that reports all of them again.
+        if any(reported_without_baseline(f) for f in findings):
+            return 1
+        print("fail-on-findings: only advisories older than the lookback were found "
+              "by this baseline scan, so the job does not fail.")
     return 0
+
+
+def reported_without_baseline(f):
+    """True if a normal run would have reported this finding too: it is not
+    from a baseline, is malware, is in a new dependency, or was published
+    within the lookback (to the day, so a finding near the edge counts)."""
+    if not f.get("baseline") or f.get("malicious") or f.get("new_dependency"):
+        return True
+    cutoff = (NOW - timedelta(days=LOOKBACK_DAYS)).date().isoformat()
+    return bool(f.get("published")) and f["published"] >= cutoff
 
 
 if __name__ == "__main__":
