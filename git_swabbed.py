@@ -8,6 +8,8 @@ Standard library only. Configured entirely through environment variables,
 which action.yml fills in from the action's inputs.
 """
 import base64
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -16,6 +18,7 @@ import smtplib
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -51,6 +54,7 @@ FILE_SETTINGS = {
     "jira-labels", "jira-email", "smtp-port", "smtp-username", "email-from", "email-to",
     "issue-assignees", "issue-labels", "issue-mention", "google-sheets-id",
     "google-sheets-tab", "new-dependency-check", "new-dependency-lookback", "baseline",
+    "upload-sarif",
 }
 CONFIG_ERRORS = []
 
@@ -1778,6 +1782,197 @@ def set_output(name, value):
             f.write(f"{name}={value}\n")
 
 
+# ---------------------------------------------------------- code scanning --
+
+SARIF_CATEGORY = "git-swabbed/"
+# Level and GitHub's security-severity (a CVSS-like score that sets the
+# Critical/High/Medium/Low label) for each severity band.
+SARIF_SEVERITY = {
+    "malicious": ("error", "10.0"), "critical": ("error", "9.5"), "high": ("error", "8.0"),
+    "moderate": ("warning", "5.5"), "low": ("note", "2.0"), "unknown": ("warning", None),
+}
+SARIF_POLLS, SARIF_POLL_SECONDS = 4, 5
+
+
+def current_advisories():
+    """Every advisory the repo's lockfiles have now, whatever its age and
+    whether it was reported before: what code scanning should show, since an
+    alert missing from an upload is closed. [] when osv-scanner found no
+    lockfiles (it then writes no report), None when the report is unreadable."""
+    if not os.path.exists(SCAN_FILE):
+        return []
+    if read_report(SCAN_FILE) is None:
+        return None
+    return load_findings(set(), SCAN_FILE, baseline=True)
+
+
+def sarif_uri(lockfile):
+    return lockfile.replace(os.sep, "/")
+
+
+def sarif_report(findings):
+    """A SARIF 2.1.0 log with one rule per advisory and one result per
+    advisory and lockfile, located at the lockfile."""
+    rules, results = {}, []
+    for f in sorted(findings, key=lambda f: (f["lockfile"], f["package"], f["id"])):
+        band = severity_band(f)
+        level, score = SARIF_SEVERITY[band]
+        names = ", ".join([f["id"], *f["aliases"]])
+        if f["id"] not in rules:
+            text = f["summary"] or f["id"]
+            rule = {
+                "id": f["id"],
+                "name": "VulnerableDependency",
+                "shortDescription": {"text": text[:1000]},
+                "fullDescription": {"text": (f["details"] or text)[:1000]},
+                "helpUri": f["url"],
+                "help": {
+                    "text": f"{names}: {text}\n\n{f['details']}\n\n{f['url']}",
+                    "markdown": f"**{names}**: {text}\n\n{f['details']}\n\n[{f['id']} on osv.dev]({f['url']})",
+                },
+                "properties": {"tags": ["security", "dependency", band], "precision": "very-high"},
+            }
+            if score:
+                rule["properties"]["security-severity"] = score
+            rules[f["id"]] = rule
+        fixed = (f"Fixed in {', '.join(f['fixed_versions'])}." if f["fixed_versions"]
+                 else "No fixed version is published yet.")
+        what = "is known malware" if f["malicious"] else f"is affected by {names}"
+        where = sarif_uri(f["lockfile"])
+        stable = hashlib.sha256(f"{f['id']}|{f['package']}|{where}".encode()).hexdigest()[:16]
+        results.append({
+            "ruleId": f["id"],
+            "level": level,
+            "message": {"text": f"{f['package']} {f['installed_version']} ({f['ecosystem']}) "
+                                f"{what}: {f['summary'] or f['id']}. {fixed}"},
+            "locations": [{"physicalLocation": {
+                "artifactLocation": {"uri": where, "uriBaseId": "%SRCROOT%"},
+                "region": {"startLine": 1},
+            }}],
+            # Keeps an alert the same alert when the lockfile changes around it.
+            "partialFingerprints": {"primaryLocationLineHash": f"{stable}:1"},
+        })
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "GitSwabbed",
+                                "informationUri": "https://github.com/Breakwell92/GitSwabbed",
+                                "rules": list(rules.values())}},
+            "automationDetails": {"id": SARIF_CATEGORY},
+            "results": results,
+        }],
+    }
+
+
+def sarif_skip_reason():
+    """Why the SARIF should not be uploaded here, or None."""
+    own = env("GITHUB_REPOSITORY")
+    if env("WATCH_REPOSITORY") and env("WATCH_REPOSITORY").lower() != own.lower():
+        return (f"upload-sarif uploads only to the repo the workflow runs in, not "
+                f"{env('WATCH_REPOSITORY')}, so no alerts were uploaded.")
+    event = read_json(env("GITHUB_EVENT_PATH")) if env("GITHUB_EVENT_PATH") else None
+    head = ((event or {}).get("pull_request") or {}).get("head") or {}
+    head_repo = (head.get("repo") or {}).get("full_name")
+    if head_repo and head_repo.lower() != own.lower():
+        return "This pull request comes from a fork, whose token cannot upload code scanning alerts."
+    return None
+
+
+def gh_api(*args, payload=None):
+    """Runs gh api against this server; returns (ok, parsed JSON or message)."""
+    host = urllib.parse.urlparse(env("GITHUB_SERVER_URL", "https://github.com")).hostname
+    cmd = ["gh", "api", "--hostname", host or "github.com", *args]
+    if payload is not None:
+        cmd += ["--input", "-"]
+    result = subprocess.run(cmd, input=json.dumps(payload) if payload is not None else None,
+                            capture_output=True, text=True)
+    if result.returncode:
+        return False, (result.stderr or result.stdout).strip()[-500:]
+    try:
+        return True, json.loads(result.stdout or "{}")
+    except ValueError:
+        return True, {}
+
+
+def sarif_upload_problem(message):
+    """A warning for a refused upload that says what to change."""
+    lower = message.lower()
+    if "advanced security" in lower or "code security" in lower or "not enabled" in lower:
+        return ("Code scanning is not available for this repo, so no alerts were uploaded. "
+                "Private repos need GitHub Code Security (free on public repos). "
+                f"GitHub said: {message}")
+    if "resource not accessible" in lower or "403" in lower:
+        return ("The token cannot upload code scanning alerts. Give the job "
+                f"'security-events: write' under permissions. GitHub said: {message}")
+    return f"Could not upload code scanning alerts: {message}"
+
+
+def upload_sarif():
+    """With upload-sarif, uploads every current advisory in the repo's
+    lockfiles to code scanning, so they show as alerts in the Security tab
+    and close once fixed. A refused or failed upload only warns: it must never
+    stop the notifications or fail the run."""
+    if env("UPLOAD_SARIF").lower() != "true":
+        return
+    try:
+        reason = sarif_skip_reason()
+        if reason:
+            print(f"::notice::{reason}")
+            return
+        advisories = current_advisories()
+        if advisories is None:
+            print("::warning::The scan report could not be read, so no code scanning alerts were "
+                  "uploaded (an empty upload would close every open alert).")
+            return
+        if csv("IMAGES"):
+            print("::notice::Advisories in container images are not uploaded to code scanning: "
+                  "an alert needs a file in the repo to point at.")
+        report = sarif_report(advisories)
+        path = f"{SCAN_FILE}.sarif"
+        with open(path, "w") as f:
+            json.dump(report, f)
+        set_output("sarif-file", path)
+        head = git("rev-parse", "HEAD")
+        sha = head.stdout.strip() if head.returncode == 0 else ""
+        if not sha or not env("GITHUB_REF"):
+            print("::warning::Could not find the commit and ref to upload code scanning alerts for.")
+            return
+        sarif = base64.b64encode(gzip.compress(json.dumps(report).encode())).decode()
+        ok, answer = gh_api("--method", "POST", f"repos/{env('GITHUB_REPOSITORY')}/code-scanning/sarifs",
+                            payload={"commit_sha": sha, "ref": env("GITHUB_REF"),
+                                     "sarif": sarif, "tool_name": "GitSwabbed"})
+        if not ok:
+            print(f"::warning::{sarif_upload_problem(answer)}")
+            return
+        upload_id = answer.get("id") if isinstance(answer, dict) else None
+        status = "pending"
+        for _ in range(SARIF_POLLS if upload_id else 0):
+            time.sleep(SARIF_POLL_SECONDS)
+            ok, state = gh_api(f"repos/{env('GITHUB_REPOSITORY')}/code-scanning/sarifs/{upload_id}")
+            status = state.get("processing_status", "pending") if ok and isinstance(state, dict) else "pending"
+            if status == "failed":
+                print(f"::warning::GitHub could not process the code scanning upload: "
+                      f"{'; '.join(state.get('errors') or []) or 'no reason given'}")
+                return
+            if status == "complete":
+                break
+        server = env("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+        where = f"{server}/{env('GITHUB_REPOSITORY')}/security/code-scanning?query=tool%3AGitSwabbed"
+        count = len(report["runs"][0]["results"])
+        done = "uploaded" if status == "complete" else "uploaded (GitHub is still processing it)"
+        print(f"Code scanning: {count} advisor{'y' if count == 1 else 'ies'} {done}. {where}")
+    except Exception as e:
+        print(f"::warning::Could not upload code scanning alerts: {e}")
+
+
+def run():
+    """main(), then the code scanning upload, which never changes the result."""
+    code = main()
+    upload_sarif()
+    return code
+
+
 def main():
     channels, config_errors = select_channels()
     config_errors = CONFIG_ERRORS + config_errors
@@ -1934,4 +2129,4 @@ def reported_without_baseline(f):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())

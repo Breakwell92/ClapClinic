@@ -190,7 +190,7 @@ class InstallerOldWorkflowTest(unittest.TestCase):
         for path in preexisting:
             write(os.path.join(out, "repo", path), "x")
         return out, subprocess.run([BASH, RUNNER, INSTALLER, out],
-                                   input="slack\nnone\nn\nn\nn\n",
+                                   input="slack\nnone\nn\nn\nn\nn\n",
                                    capture_output=True, text=True, timeout=60)
 
     def test_an_old_workflow_stops_the_installer(self):

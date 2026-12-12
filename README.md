@@ -54,6 +54,7 @@ and variable names are your own choice, so the old ones can stay.
 5. **Opens a fix pull request** (optional).
 6. **Notifies** Slack, Jira, email, a GitHub issue, a generic webhook and/or a
    Google Sheets log.
+7. **Shows alerts in the Security tab** (optional, `upload-sarif`).
 
 With no AI configured it still works and sends the plain list.
 
@@ -174,6 +175,7 @@ error and fails the job, which also stops the cache saving (see
 | AI | `ai-provider`, `ai-model`, `ai-api-key`, `ai-base-url`, `claude-code-oauth-token`, `ai-code-context` |
 | Fixes | `create-pr`, `ai-fix`, `ai-fix-allowed-tools`, `github-token` |
 | Notifications | `notify`, `agent-prompt` |
+| Security tab | `upload-sarif` |
 | Slack | `slack-webhook-url`, `slack-mention`, `slack-max-length` |
 | Jira | `jira-base-url`, `jira-email`, `jira-api-token`, `jira-project-key`, `jira-issue-type`, `jira-assignee-account-id`, `jira-labels` |
 | Email | `smtp-host`, `smtp-port`, `smtp-tls`, `smtp-username`, `smtp-password`, `email-from`, `email-to` |
@@ -325,6 +327,31 @@ changed.
   v2.
 - **Google Sheets**: one row per finding as a running log.
 
+## Alerts in the Security tab
+
+With `upload-sarif: "true"`, each run also uploads every advisory currently
+in the repo's lockfiles to GitHub code scanning, so they show as alerts under
+the repo's **Security** tab (tool "GitSwabbed"). This sits alongside the
+notifications, not instead of them:
+
+- Notifications report what is new; the Security tab shows what is open now.
+  Every current advisory is uploaded each run, old or already reported, and
+  an alert closes on its own once a later run no longer finds it.
+- Each alert points at the lockfile, with the advisory's severity, the fixed
+  versions and a link to osv.dev. Alerts can be filtered, assigned and
+  dismissed with a reason in GitHub's own screens, and show on pull requests.
+- The job needs `security-events: write` under `permissions` (see
+  `example-workflow.yml`; the installer adds it when you say yes).
+- Code scanning is free on public repos. Private repos need GitHub Code
+  Security. Without it, or without the permission, the run warns and carries
+  on: notifications still go out and the job does not fail because of it.
+- Advisories in container images (`images`) are not uploaded: an alert needs
+  a file in the repo to point at.
+- Only the repo the workflow runs in: the organisation-wide workflow, and
+  pull requests from forks, skip the upload with a notice.
+- The SARIF file is also given as the `sarif-file` output, for anyone who
+  wants to upload it elsewhere.
+
 ## Good to know
 
 - With `ai-code-context` on (the default), a few lines of your source are
@@ -363,6 +390,6 @@ changed.
 
 ## Ideas not built yet
 
-Pull request checks, results in GitHub's Security tab, SBOM export, licence
+Pull request checks, SBOM export, licence
 checks, leaked-secret scanning, end-of-life version checks, severity
 thresholds and an ignore list, time-to-fix tracking, a weekly all-clear digest.
