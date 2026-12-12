@@ -60,19 +60,59 @@ class AiTriageTest(ClapClinicTestCase):
     def test_replies_cut_at_the_length_limit_are_labelled(self):
         for provider, reply in [
             ("anthropic", anthropic_reply("max_tokens")),
+            ("anthropic", anthropic_reply("model_context_window_exceeded")),
             ("openai", openai_reply("length")),
             ("gemini", gemini_reply("MAX_TOKENS")),
         ]:
-            with self.subTest(provider=provider):
+            with self.subTest(provider=provider, reason=str(reply)[-40:]):
                 text, _, warnings = self.triage(provider, reply)
                 self.assertEqual(text, f"{REPLY}\n\n{self.cc.AI_CUT_SHORT_NOTE}")
                 self.assertEqual(len(warnings), 1)
-                self.assertIn("cut short", warnings[0])
+                self.assertIn("stopped early", warnings[0])
 
-    def test_an_empty_cut_reply_is_just_the_note(self):
-        reply = {"candidates": [{"content": {}, "finishReason": "MAX_TOKENS"}]}
-        text, _, _ = self.triage("gemini", reply)
-        self.assertEqual(text, self.cc.AI_CUT_SHORT_NOTE)
+    def test_replies_stopped_for_other_reasons_are_labelled_with_the_reason(self):
+        for provider, reply, reason in [
+            ("anthropic", anthropic_reply("refusal"), "refusal"),
+            ("openai", openai_reply("content_filter"), "content_filter"),
+            ("gemini", gemini_reply("RECITATION"), "RECITATION"),
+            ("gemini", gemini_reply("SAFETY"), "SAFETY"),
+        ]:
+            with self.subTest(provider=provider, reason=reason):
+                text, _, warnings = self.triage(provider, reply)
+                note = self.cc.AI_INCOMPLETE_NOTE.format(reason=reason)
+                self.assertEqual(text, f"{REPLY}\n\n{note}")
+                self.assertEqual(len(warnings), 1)
+                self.assertIn(reason, warnings[0])
+
+    def test_openai_refusal_with_partial_text_is_labelled(self):
+        reply = {"choices": [{"message": {"content": REPLY, "refusal": "I can't go on."},
+                              "finish_reason": "stop"}]}
+        text, _, _ = self.triage("openai", reply)
+        self.assertEqual(text, f"{REPLY}\n\n{self.cc.AI_INCOMPLETE_NOTE.format(reason='refusal')}")
+
+    def test_a_missing_stop_reason_counts_as_complete(self):
+        # Some OpenAI-compatible servers leave finish_reason out.
+        text, _, warnings = self.triage("openai", openai_reply(None))
+        self.assertEqual(text, REPLY)
+        self.assertEqual(warnings, [])
+
+    def test_warning_gives_the_token_count_when_the_provider_does(self):
+        reply = {**anthropic_reply("max_tokens"), "usage": {"output_tokens": 4096}}
+        _, _, warnings = self.triage("anthropic", reply)
+        self.assertIn("4096 output tokens", warnings[0])
+
+    def test_empty_replies_give_no_triage_and_a_warning(self):
+        for provider, reply in [
+            ("gemini", {"candidates": [{"content": {}, "finishReason": "MAX_TOKENS"}]}),
+            ("openai", {"choices": [{"message": {"content": None, "refusal": "I can't help."},
+                                     "finish_reason": "stop"}]}),
+            ("anthropic", {"content": [], "stop_reason": "end_turn"}),
+        ]:
+            with self.subTest(provider=provider):
+                text, _, warnings = self.triage(provider, reply)
+                self.assertIsNone(text)
+                self.assertEqual(len(warnings), 1)
+                self.assertIn("empty", warnings[0])
 
     def test_anthropic_request_has_room_beyond_the_word_limit(self):
         _, payload, _ = self.triage("anthropic", anthropic_reply("end_turn"))
@@ -87,7 +127,7 @@ class AiTriageTest(ClapClinicTestCase):
         self.assertIn("grouped by package", prompt)
         # The old instruction asked for detail on every finding, which cannot
         # fit 30 findings into 300 words.
-        self.assertNotIn("for each finding", prompt)
+        self.assertNotIn("for each finding", prompt.lower())
         self.assertIn("log4j-core", prompt)
 
 

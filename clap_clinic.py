@@ -647,8 +647,10 @@ AI_FINDINGS_LIMIT = 30
 # a reply within the word limit never hits this.
 AI_MAX_TOKENS = 4096
 
-# Added when a provider reports that its reply stopped at the length limit.
-AI_CUT_SHORT_NOTE = "(AI triage was cut short; the full list follows.)"
+# Added when a provider reports that its reply stopped at the length limit,
+# or stopped early for another reason (a content filter, a refusal).
+AI_CUT_SHORT_NOTE = "(AI triage was cut short.)"
+AI_INCOMPLETE_NOTE = "(AI triage may be incomplete: the provider stopped it ({reason}).)"
 
 
 def ai_triage(findings):
@@ -681,7 +683,9 @@ def ai_triage(findings):
             {"x-api-key": key, "anthropic-version": "2023-06-01"},
         )
         text = "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text")
-        cut_short = data.get("stop_reason") == "max_tokens"
+        reason, normal, length = data.get("stop_reason"), {"end_turn", "stop_sequence"}, {
+            "max_tokens", "model_context_window_exceeded"}
+        tokens = (data.get("usage") or {}).get("output_tokens")
 
     elif provider == "openai":  # also any OpenAI-compatible API via AI_BASE_URL
         data = post_json(
@@ -691,7 +695,10 @@ def ai_triage(findings):
         )
         choice = data["choices"][0]
         text = choice["message"].get("content") or ""
-        cut_short = choice.get("finish_reason") == "length"
+        reason, normal, length = choice.get("finish_reason"), {"stop"}, {"length"}
+        if choice["message"].get("refusal"):
+            reason = "refusal"
+        tokens = (data.get("usage") or {}).get("completion_tokens")
 
     elif provider == "gemini":
         data = post_json(
@@ -703,16 +710,26 @@ def ai_triage(findings):
         candidate = data["candidates"][0]
         parts = (candidate.get("content") or {}).get("parts") or []
         text = "".join(p.get("text", "") for p in parts)
-        cut_short = candidate.get("finishReason") == "MAX_TOKENS"
+        reason, normal, length = candidate.get("finishReason"), {"STOP"}, {"MAX_TOKENS"}
+        tokens = (data.get("usageMetadata") or {}).get("candidatesTokenCount")
 
     else:
         raise RuntimeError(
             f"Unknown AI provider '{provider}' (use anthropic, openai, gemini or claude-code)"
         )
 
-    if cut_short:
-        print("::warning::The AI reply stopped at its length limit, so the triage is cut short.")
-        text = f"{text.rstrip()}\n\n{AI_CUT_SHORT_NOTE}" if text.strip() else AI_CUT_SHORT_NOTE
+    # A missing reason (some OpenAI-compatible servers) counts as normal.
+    stopped_early = reason is not None and reason not in normal
+    used = f", {tokens} output tokens" if tokens is not None else ""
+    if not text.strip():
+        print(f"::warning::The AI reply was empty (stop reason {reason}{used}), "
+              "so the plain list is sent without a triage.")
+        return None
+    if stopped_early:
+        note = AI_CUT_SHORT_NOTE if reason in length else AI_INCOMPLETE_NOTE.format(reason=reason)
+        print(f"::warning::The AI reply stopped early (stop reason {reason}{used}), "
+              "so the triage is marked as incomplete.")
+        text = f"{text.rstrip()}\n\n{note}"
     return text
 
 
