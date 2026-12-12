@@ -23,6 +23,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Keep the token out of .git/config, where AI fixes could read it.
+          # Clap Clinic pushes fix PRs with its own github-token input.
+          persist-credentials: false
 
       - uses: your-org/clap-clinic@v1
         with:

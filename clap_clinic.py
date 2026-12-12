@@ -481,8 +481,26 @@ def add_exploit_signals(findings):
 
 # ------------------------------------------------------------ code context --
 
+# Secrets git never needs. They are kept out of its environment so a hook or
+# config-defined command (one an AI fix wrote, say) cannot read them. The
+# push gets its token another way (see push_branch).
+GIT_HIDDEN_ENV = {
+    "GH_TOKEN", "GITHUB_TOKEN", "AI_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
+    "SLACK_WEBHOOK_URL", "WEBHOOK_URL", "WEBHOOK_AUTH_HEADER", "JIRA_API_TOKEN",
+    "SMTP_PASSWORD", "GOOGLE_SERVICE_ACCOUNT_JSON",
+    "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+}
+
+
 def git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True)
+    """Runs git with no hooks, from wherever core.hooksPath points (husky
+    sets it inside the repo, where an AI fix can write), so no repo code
+    runs during the action's commit or push."""
+    child_env = {k: v for k, v in os.environ.items() if k not in GIT_HIDDEN_ENV}
+    return subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", *args],
+        capture_output=True, text=True, env=child_env,
+    )
 
 
 def read_json(path):
@@ -1030,6 +1048,65 @@ def run_updates(by_lock):
             print(f"::warning::{cmd[0]} update failed: {result.stderr.strip()[-400:]}")
 
 
+def push_branch(branch):
+    """Pushes branch to this repo with the github-token input (GH_TOKEN),
+    not whatever credential actions/checkout stored in .git/config. The
+    token goes in a header set for this one command only: it is not put in
+    the URL, printed, or written to disk."""
+    token = env("GH_TOKEN")
+    if not token:
+        raise RuntimeError("github-token is empty, so the branch cannot be pushed")
+    server = env("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    url = f"{server}/{REPO}.git"
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    header = f"AUTHORIZATION: basic {basic}"
+    # An empty value clears any header stored under the same key, such as
+    # the one checkout writes for the server. Ours is set on the full push
+    # URL, the most specific key, so no stored header can win over it.
+    # credential.helper= stops a stored helper.
+    return git(
+        "-c", "credential.helper=",
+        "-c", "http.extraheader=",
+        "-c", f"http.{server}/.extraheader=",
+        "-c", f"http.{url}.extraheader=",
+        "-c", f"http.{url}.extraheader={header}",
+        "push", url, f"HEAD:refs/heads/{branch}",
+    )
+
+
+def git_settings_paths():
+    """The files that let git run commands or change where it connects:
+    repo and user config, hooks and attributes. Found before the AI step,
+    so finding them does not run git on settings the AI may have changed."""
+    dirs = {git("rev-parse", "--git-dir").stdout.strip() or ".git",
+            git("rev-parse", "--git-common-dir").stdout.strip() or ".git"}
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    paths = [os.path.expanduser("~/.gitconfig"),
+             os.path.join(xdg, "git", "config"),
+             os.path.join(xdg, "git", "attributes")]
+    for d in sorted(dirs):
+        paths += [os.path.join(d, "config"), os.path.join(d, "config.worktree"),
+                  os.path.join(d, "hooks"), os.path.join(d, "info")]
+    return paths
+
+
+def git_settings_state(paths):
+    """Every file under paths with its contents, to spot any change."""
+    state = {}
+    for path in paths:
+        files = [path]
+        if os.path.isdir(path):
+            files = [os.path.join(root, name)
+                     for root, _, names in os.walk(path) for name in names]
+        for name in files:
+            try:
+                with open(name, "rb") as f:
+                    state[name] = f.read()
+            except OSError:
+                pass
+    return state
+
+
 def create_fix_pr(findings, triage):
     """Updates the affected lockfiles, optionally lets Claude Code fix what
     that could not, and opens a pull request. Returns its URL, or None if
@@ -1069,6 +1146,9 @@ def create_fix_pr(findings, triage):
     todo = [f for f in fixable if still is not None and f["key"] in still]
     if todo and ai_fix_enabled():
         slim = [{k: v for k, v in f.items() if k != "key"} for f in todo]
+        settings = git_settings_paths()
+        before = git_settings_state(settings)
+        ai_error = None
         try:
             ai_summary = run_claude(
                 "Fix the security advisories in the piped input, following its instructions.",
@@ -1076,7 +1156,15 @@ def create_fix_pr(findings, triage):
                 env("AI_FIX_ALLOWED_TOOLS", "Read,Grep,Glob,Edit,Write"),
             )
         except Exception as e:
-            print(f"::warning::AI fix failed, keeping only the lockfile update: {e}")
+            ai_error = e
+        # Checked before git runs again: changed config or hooks could run
+        # commands or send the push elsewhere. Stop without opening a PR.
+        if git_settings_state(settings) != before:
+            raise RuntimeError(
+                "the AI fix changed git's config or hooks, so no pull request was opened"
+            )
+        if ai_error is not None:
+            print(f"::warning::AI fix failed, keeping only the lockfile update: {ai_error}")
             discard(keep=list(by_lock))
         else:
             # The AI must never change workflows, whatever it was told.
@@ -1165,7 +1253,7 @@ def create_fix_pr(findings, triage):
         ),
         "git commit",
     )
-    must(git("push", "origin", branch), "git push")
+    must(push_branch(branch), "git push")
     count = len(resolved)
     cmd = [
         "gh", "pr", "create", "--head", branch,

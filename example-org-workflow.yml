@@ -48,6 +48,9 @@ jobs:
         with:
           repository: ${{ matrix.repo }}
           token: ${{ secrets.CLAP_CLINIC_ORG_TOKEN }}
+          # Keep the token out of .git/config, where AI fixes could read it.
+          # Clap Clinic pushes fix PRs with its own github-token input.
+          persist-credentials: false
 
       - uses: your-org/clap-clinic@v1
         with:
