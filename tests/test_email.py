@@ -4,7 +4,9 @@ import contextlib
 import io
 import json
 import os
+import socket
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -35,6 +37,9 @@ class FakeSMTP:
         return False
 
     def ehlo(self):
+        self.calls.append("ehlo")
+
+    def ehlo_or_helo_if_needed(self):
         self.calls.append("ehlo")
 
     def has_extn(self, name):
@@ -114,9 +119,18 @@ class StartTlsTest(EmailTestCase):
         self.assertEqual(len(self.sent(server)), 1)
 
     def test_none_uses_plain_smtp_on_port_465_too(self):
-        server = self.send(SMTP_TLS="none", SMTP_PORT="465")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            server = self.send(SMTP_TLS="none", SMTP_PORT="465")
         self.assertIs(type(server), FakeSMTP)
         self.assertEqual(server.port, 465)
+        self.assertIn("::warning::smtp-tls is none but smtp-port is 465", out.getvalue())
+
+    def test_bad_value_still_uses_tls(self):
+        # Falls back to auto, so a typo never turns TLS off.
+        server = self.send(SMTP_TLS="yes", SMTP_USERNAME="user", SMTP_PASSWORD="secret")
+        self.assertEqual(server.calls[:2], ["ehlo", "starttls"])
+        self.assertEqual(server.calls[2], ("login", "user", "secret"))
 
 
 class ImplicitTlsTest(EmailTestCase):
@@ -127,6 +141,65 @@ class ImplicitTlsTest(EmailTestCase):
         self.assertNotIn("starttls", server.calls)
         self.assertIn(("login", "user", "secret"), server.calls)
         self.assertEqual(len(self.sent(server)), 1)
+
+
+class HeloOnlyRelay:
+    """A minimal SMTP server on 127.0.0.1 that answers EHLO with 502, as an
+    old relay does, and records the commands it gets."""
+
+    def __init__(self):
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(1)
+        self.port = self.sock.getsockname()[1]
+        self.commands = []
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        conn, _ = self.sock.accept()
+        with conn, conn.makefile("rb") as rfile:
+            def reply(text):
+                conn.sendall(text.encode() + b"\r\n")
+            reply("220 relay ready")
+            in_data = False
+            for raw in rfile:
+                line = raw.decode().rstrip("\r\n")
+                if in_data:
+                    if line == ".":
+                        in_data = False
+                        reply("250 queued")
+                    continue
+                verb = line.split(" ", 1)[0].upper()
+                self.commands.append(verb)
+                if verb == "EHLO":
+                    reply("502 command not implemented")
+                elif verb == "DATA":
+                    in_data = True
+                    reply("354 go ahead")
+                elif verb == "QUIT":
+                    reply("221 bye")
+                    return
+                else:
+                    reply("250 ok")
+
+    def close(self):
+        self.sock.close()
+        self.thread.join(5)
+
+
+class RealSmtplibTest(ClapClinicTestCase):
+    def test_helo_only_relay_gets_the_mail(self):
+        relay = HeloOnlyRelay()
+        self.addCleanup(relay.close)
+        cc = load_clap_clinic(self, {
+            **EmailTestCase.env, "SMTP_HOST": "127.0.0.1", "SMTP_PORT": str(relay.port),
+        })
+        cc.notify_email("Clap Clinic: 1 new advisory", "body", {})
+        relay.thread.join(5)
+        self.assertEqual(relay.commands[:2], ["EHLO", "HELO"])
+        self.assertIn("DATA", relay.commands)
+        self.assertNotIn("STARTTLS", relay.commands)
 
 
 class SmtpTlsSettingTest(ClapClinicTestCase):
@@ -153,14 +226,17 @@ class SmtpTlsSettingTest(ClapClinicTestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("smtp-tls must be 'auto' or 'none'", errors[0])
 
-    def test_setting_can_come_from_the_config_file(self):
+    def test_config_file_cannot_turn_tls_off(self):
+        # It decides whether the password is encrypted, so like credentials
+        # it is input only.
         config = os.path.join(self.tmpdir, "clap-clinic.json")
         with open(config, "w") as f:
             json.dump({"smtp-tls": "none"}, f)
         with contextlib.redirect_stdout(io.StringIO()):
             cc = load_clap_clinic(self, {"CONFIG_FILE": config})
-        self.assertEqual(cc.SMTP_TLS, "none")
-        self.assertEqual(cc.CONFIG_ERRORS, [])
+        self.assertEqual(cc.SMTP_TLS, "auto")
+        self.assertEqual(len(cc.CONFIG_ERRORS), 1)
+        self.assertIn("'smtp-tls' cannot be set in the config file", cc.CONFIG_ERRORS[0])
 
 
 if __name__ == "__main__":

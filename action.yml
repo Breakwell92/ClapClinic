@@ -234,10 +234,11 @@ inputs:
   smtp-tls:
     description: >
       "auto" (the default): TLS on port 465, otherwise STARTTLS when the
-      server offers it. If it does not, mail is sent without TLS, but a
-      password is never sent: the email fails instead. "none": never use
-      TLS, on any port, including for the login (for a trusted internal
-      relay).
+      server offers it. If it does not, mail is sent without TLS, and if
+      smtp-username is set the email fails rather than send the password
+      unencrypted. "none": never use TLS, on any port, including for the
+      login (for a trusted internal relay). The server's certificate is not
+      verified. Input only: not accepted from the config file.
     default: ""
   smtp-username:
     description: SMTP user name.

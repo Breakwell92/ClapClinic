@@ -41,6 +41,8 @@ INPUT_ONLY = {
     "webhook-url", "webhook-auth-header", "jira-api-token", "smtp-password",
     "google-service-account-json", "ai-base-url", "jira-base-url", "smtp-host",
     "repository", "scan-path", "osv-scanner-version", "config-file",
+    # Decides whether the SMTP password crosses the network in the clear.
+    "smtp-tls",
 }
 FILE_SETTINGS = {
     "lookback-days", "images", "fail-on-findings", "exploit-signals", "ai-provider", "ai-model",
@@ -49,7 +51,6 @@ FILE_SETTINGS = {
     "jira-labels", "jira-email", "smtp-port", "smtp-username", "email-from", "email-to",
     "issue-assignees", "issue-labels", "issue-mention", "google-sheets-id",
     "google-sheets-tab", "new-dependency-check", "new-dependency-lookback", "baseline",
-    "smtp-tls",
 }
 CONFIG_ERRORS = []
 
@@ -798,13 +799,20 @@ def notify_email(title, body, ctx):
     else:
         server = smtplib.SMTP(host, port, timeout=60)
     with server:
+        if tls == "none" and port == 465:
+            print("::warning::smtp-tls is none but smtp-port is 465, which usually "
+                  "expects TLS from the start; the connection may hang until it times out")
         if tls == "auto" and port != 465:
-            server.ehlo()
+            # Falls back to HELO for an old relay that does not know EHLO;
+            # has_extn() is then false.
+            server.ehlo_or_helo_if_needed()
             if server.has_extn("starttls"):
                 server.starttls()
             elif env("SMTP_USERNAME"):
-                # Someone on the network can hide the STARTTLS offer, so
-                # never send the password in the clear unless asked to.
+                # A server, or someone in the way, that does not offer
+                # STARTTLS does not get the password unless asked. (The
+                # certificate is not verified, so this does not stop a
+                # server that offers STARTTLS with a certificate of its own.)
                 raise RuntimeError(
                     f"{host}:{port} does not offer STARTTLS, so the SMTP password "
                     "was not sent; set smtp-tls to none to log in without TLS"
@@ -812,7 +820,6 @@ def notify_email(title, body, ctx):
         if env("SMTP_USERNAME"):
             server.login(env("SMTP_USERNAME"), env("SMTP_PASSWORD"))
         server.send_message(msg)
-
 
 
 def notification_title(findings, baseline=None):

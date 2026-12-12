@@ -108,9 +108,10 @@ Credentials go in GitHub secrets and are passed to the action as inputs.
 Most other settings can either be an input or live in
 `.github/clap-clinic.json` in the repo; a non-empty input always wins. The
 file refuses credentials and the addresses credentials are sent to, so nobody
-who can edit it can redirect a token. It also refuses `scan-path`,
-`osv-scanner-version`, `repository` and `config-file`, which the action needs
-before it reads the file: pass those as inputs. A refused or unknown setting,
+who can edit it can redirect a token. For the same reason it refuses
+`smtp-tls`, which decides whether the SMTP password is encrypted. It also
+refuses `scan-path`, `osv-scanner-version`, `repository` and `config-file`,
+which the action needs before it reads the file: pass those as inputs. A refused or unknown setting,
 or a file that is not valid JSON, is reported as an error and fails the job,
 which also stops the cache saving (see
 [Which advisories are reported](#which-advisories-are-reported)).
@@ -238,9 +239,12 @@ changed.
 - With a Claude subscription token, Claude Code also loads hooks and MCP
   servers configured in the scanned repo.
 - Email uses TLS on port 465 and STARTTLS on other ports when the server
-  offers it, so a plain internal relay (for example port 25) works. If the
-  server does not offer STARTTLS, the SMTP password is never sent: the email
-  fails unless `smtp-tls` is `none`, which turns TLS off on every port.
+  offers it, so a plain internal relay (for example port 25) works; the
+  advisory list then crosses the network unencrypted. If the server does not
+  offer STARTTLS and `smtp-username` is set, the email fails rather than send
+  the password unencrypted, unless `smtp-tls` is `none`, which turns TLS off
+  on every port. The server's certificate is not verified, so TLS protects
+  against someone listening, not against someone impersonating the server.
 - Brand-new advisories often have no EPSS score for a day or so.
 - osv-scanner is pinned to v2.7.1 (`osv-scanner-version`), and the download is
   checked against the release's published SHA-256 checksums. Claude Code is
