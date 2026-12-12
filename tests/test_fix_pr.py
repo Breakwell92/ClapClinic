@@ -1,0 +1,160 @@
+"""Offline tests for which findings create_fix_pr() reports as cleared."""
+import os
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+# Lets this file run by its dotted name too (python3 -m unittest
+# tests.test_fix_pr), not only through discover -s tests.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from helpers import ClapClinicTestCase, fixture
+
+PR_URL = "https://github.com/example/repo/pull/42"
+LOCK_KEY = "GHSA-fres-h000-0001|left-pad"
+IMAGE_KEY = "ALPINE-CVE-2026-11111|openssl|image alpine:3.19"
+CLEARED = "Advisories cleared by this update (confirmed by re-scanning):"
+NOT_FIXED = "Not fixed here, needs a manual change:"
+
+
+def done(stdout="", returncode=0):
+    return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="")
+
+
+class CreateFixPrTest(ClapClinicTestCase):
+    env = {"LOOKBACK_DAYS": "7"}
+
+    def setUp(self):
+        super().setUp()
+        self.lock_finding = self.cc.load_findings({}, fixture("fresh.json"))[0]
+        # The fixture's source path is absolute; findings normally carry the
+        # lockfile relative to the repo root.
+        self.lock_finding["lockfile"] = "package-lock.json"
+        self.image_finding = self.cc.load_findings(
+            {}, fixture("image.json"), "image alpine:3.19"
+        )[0]
+        self.assertEqual(self.lock_finding["key"], LOCK_KEY)
+        self.assertEqual(self.image_finding["key"], IMAGE_KEY)
+
+        self.gh_calls = []
+        self.updates = []
+        self.modified = "package-lock.json\n"
+        for name, fake in (
+            ("git", self.fake_git),
+            ("run_updates", self.updates.append),
+        ):
+            patcher = mock.patch.object(self.cc, name, side_effect=fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(self.cc.subprocess, "run", side_effect=self.fake_run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def fake_git(self, *args):
+        if args[:2] == ("diff", "--name-only"):
+            return done(self.modified)
+        if args[:1] == ("ls-files",):
+            return done("")
+        if args[:1] == ("rev-parse",):
+            return done("main\n")
+        return done()
+
+    def fake_run(self, cmd, **kwargs):
+        if cmd[:3] == ["gh", "pr", "create"]:
+            self.gh_calls.append(cmd)
+            return done(PR_URL + "\n")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    def create(self, findings, still):
+        with mock.patch.object(self.cc, "remaining_keys", return_value=still):
+            return self.cc.create_fix_pr(findings, None)
+
+    def body(self):
+        self.assertEqual(len(self.gh_calls), 1)
+        cmd = self.gh_calls[0]
+        return cmd[cmd.index("--body") + 1]
+
+    def title(self):
+        cmd = self.gh_calls[0]
+        return cmd[cmd.index("--title") + 1]
+
+    def sections(self):
+        """Returns the body's cleared and not-fixed sections as text."""
+        parts = self.body().split("\n\n")
+        cleared = next(p for p in parts if p.startswith(CLEARED))
+        not_fixed = next((p for p in parts if p.startswith(NOT_FIXED)), "")
+        return cleared, not_fixed
+
+    def test_image_finding_is_not_counted_as_cleared(self):
+        findings = [self.lock_finding, self.image_finding]
+        # The re-scan covers the repo's lockfiles only, so neither key is in it.
+        self.assertEqual(self.create(findings, set()), PR_URL)
+
+        cleared, not_fixed = self.sections()
+        self.assertIn("left-pad (package-lock.json)", cleared)
+        self.assertNotIn("openssl", cleared)
+        self.assertIn("openssl (image alpine:3.19)", not_fixed)
+        self.assertEqual(self.lock_finding.get("status"), "fix pull request opened")
+        self.assertNotEqual(self.image_finding.get("status"), "fix pull request opened")
+        self.assertEqual(self.title(), "Clap Clinic: update 1 vulnerable dependency")
+        self.assertEqual(self.updates, [{"package-lock.json": {"left-pad"}}])
+
+    def test_finding_in_a_lockfile_that_was_not_updated_is_not_cleared(self):
+        other = dict(self.lock_finding, key="GHSA-reqs-0000-0001|requests",
+                     id="GHSA-reqs-0000-0001", package="requests",
+                     lockfile="requirements.txt", summary="Advisory in requests",
+                     url="https://osv.dev/vulnerability/GHSA-reqs-0000-0001")
+        self.create([self.lock_finding, other], set())
+
+        cleared, not_fixed = self.sections()
+        self.assertNotIn("requests", cleared)
+        self.assertIn("requests (requirements.txt)", not_fixed)
+        self.assertNotIn("status", other)
+
+    def test_lockfile_finding_still_present_after_the_update_is_not_cleared(self):
+        second = dict(self.lock_finding, key="GHSA-seco-nd00-0001|left-pad",
+                      id="GHSA-seco-nd00-0001", summary="Second advisory in left-pad",
+                      url="https://osv.dev/vulnerability/GHSA-seco-nd00-0001")
+        self.create([self.lock_finding, second], {"GHSA-seco-nd00-0001|left-pad"})
+
+        cleared, not_fixed = self.sections()
+        self.assertIn("Fresh advisory in left-pad", cleared)
+        self.assertNotIn("Second advisory in left-pad", cleared)
+        self.assertIn("Second advisory in left-pad", not_fixed)
+        self.assertEqual(self.lock_finding.get("status"), "fix pull request opened")
+        self.assertNotIn("status", second)
+
+    def test_finding_without_a_fixed_version_in_an_updated_lockfile_can_clear(self):
+        # Not one of the packages the update targets (no fixed version), but
+        # the re-scan confirms the update removed it, so it counts.
+        unfixable = dict(self.lock_finding, key="MAL-2026-0001|bad-pkg", id="MAL-2026-0001",
+                         package="bad-pkg", fixed_versions=[], summary="Malicious bad-pkg",
+                         url="https://osv.dev/vulnerability/MAL-2026-0001")
+        self.create([self.lock_finding, unfixable], set())
+
+        cleared, not_fixed = self.sections()
+        self.assertIn("Malicious bad-pkg", cleared)
+        self.assertNotIn("Malicious bad-pkg", not_fixed)
+        self.assertEqual(unfixable.get("status"), "fix pull request opened")
+        self.assertEqual(self.updates, [{"package-lock.json": {"left-pad"}}])
+
+    def test_no_pull_request_when_only_the_image_finding_would_look_cleared(self):
+        # The lockfile finding is still there after the update, so nothing
+        # was fixed; the image finding must not make it look otherwise.
+        result = self.create([self.lock_finding, self.image_finding], {LOCK_KEY})
+        self.assertIsNone(result)
+        self.assertEqual(self.gh_calls, [])
+        self.assertNotIn("status", self.lock_finding)
+        self.assertNotIn("status", self.image_finding)
+
+    def test_image_finding_is_not_cleared_when_the_re_scan_is_unavailable(self):
+        self.create([self.lock_finding, self.image_finding], None)
+        body = self.body()
+        self.assertIn("Packages updated (not re-scanned", body)
+        self.assertIn("openssl (image alpine:3.19)", body.split(NOT_FIXED, 1)[1])
+        self.assertNotIn("status", self.image_finding)
+
+
+if __name__ == "__main__":
+    unittest.main()
