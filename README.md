@@ -89,8 +89,15 @@ There are two ways to add GitSwabbed to a repo you want watched.
    uses `Breakwell92/GitSwabbed@v1`; change that only to run your own copy.
 2. Optionally copy `example-config.json` to `.github/git-swabbed.json` and
    edit it. Without it, the defaults apply.
-3. Add a `SLACK_WEBHOOK_URL` secret (or the details for another channel).
+3. Add a `SWAB_SLACK_WEBHOOK_URL` secret (or the details for another channel).
 4. Run the workflow by hand from the Actions tab to check it works.
+
+Every secret and variable the examples and the installer use starts with
+`SWAB_` (`SWAB_SLACK_WEBHOOK_URL`, `SWAB_JIRA_API_TOKEN` and so on), so it
+won't clash with one your repo or organisation already has. The names are
+only suggestions: the workflow passes each secret to an input, so any name
+works, and older workflows with the old names need no change. To switch,
+add the secret under the new name, then change it in the workflow.
 
 ### Option 2: the GitHub CLI installer
 

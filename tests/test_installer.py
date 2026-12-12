@@ -69,7 +69,7 @@ class InstallerTest(unittest.TestCase):
         # channels, AI, fix PRs, agent prompt, set secrets now
         workflow, config = self.run_installer(["slack", "none", "n", "n", "n"])
         self.assertEqual(config, {"lookback-days": 7, "notify": ["slack"]})
-        self.assertIn("slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}", workflow)
+        self.assertIn("slack-webhook-url: ${{ secrets.SWAB_SLACK_WEBHOOK_URL }}", workflow)
         self.assertIn("permissions:\n  contents: read\n", workflow)
         self.assertEqual(self.gh_calls, [])
 
@@ -162,8 +162,8 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
             "google-sheets-tab": "Security log", "notify": ["google-sheets"],
         })
         self.assertIn(
-            "google-service-account-json: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}", workflow)
-        self.assertIn("needs these repository secrets:\n  GOOGLE_SERVICE_ACCOUNT_JSON\n",
+            "google-service-account-json: ${{ secrets.SWAB_GOOGLE_SERVICE_ACCOUNT_JSON }}", workflow)
+        self.assertIn("needs these repository secrets:\n  SWAB_GOOGLE_SERVICE_ACCOUNT_JSON\n",
                       self.result.stdout)
 
     def test_google_sheets_tab_defaults_to_sheet1(self):

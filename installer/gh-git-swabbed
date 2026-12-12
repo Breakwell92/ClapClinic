@@ -77,26 +77,26 @@ for channel in ${chosen[@]+"${chosen[@]}"}; do
   channel=$(echo "$channel" | tr -d '[:space:]')
   case "$channel" in
     slack)
-      inputs+=('slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}')
-      secrets+=("SLACK_WEBHOOK_URL")
+      inputs+=('slack-webhook-url: ${{ secrets.SWAB_SLACK_WEBHOOK_URL }}')
+      secrets+=("SWAB_SLACK_WEBHOOK_URL")
       ;;
     jira)
       inputs+=("jira-base-url: $(yaml_str "$(ask "Jira address" "https://your-company.atlassian.net")")")
-      inputs+=('jira-email: ${{ secrets.JIRA_EMAIL }}')
-      inputs+=('jira-api-token: ${{ secrets.JIRA_API_TOKEN }}')
+      inputs+=('jira-email: ${{ secrets.SWAB_JIRA_EMAIL }}')
+      inputs+=('jira-api-token: ${{ secrets.SWAB_JIRA_API_TOKEN }}')
       settings+=("\"jira-project-key\": $(json_str "$(ask "Jira project key" "SEC")")")
-      secrets+=("JIRA_EMAIL" "JIRA_API_TOKEN")
+      secrets+=("SWAB_JIRA_EMAIL" "SWAB_JIRA_API_TOKEN")
       ;;
     email)
       inputs+=("smtp-host: $(yaml_str "$(ask "SMTP server" "smtp.example.com")")")
-      inputs+=('smtp-username: ${{ secrets.SMTP_USERNAME }}')
-      inputs+=('smtp-password: ${{ secrets.SMTP_PASSWORD }}')
+      inputs+=('smtp-username: ${{ secrets.SWAB_SMTP_USERNAME }}')
+      inputs+=('smtp-password: ${{ secrets.SWAB_SMTP_PASSWORD }}')
       settings+=("\"email-to\": $(json_str "$(ask "Send alerts to" "security@example.com")")")
-      secrets+=("SMTP_USERNAME" "SMTP_PASSWORD")
+      secrets+=("SWAB_SMTP_USERNAME" "SWAB_SMTP_PASSWORD")
       ;;
     webhook)
-      inputs+=('webhook-url: ${{ secrets.GIT_SWABBED_WEBHOOK_URL }}')
-      secrets+=("GIT_SWABBED_WEBHOOK_URL")
+      inputs+=('webhook-url: ${{ secrets.SWAB_WEBHOOK_URL }}')
+      secrets+=("SWAB_WEBHOOK_URL")
       ;;
     github-issue)
       permissions+=("issues: write")
@@ -106,8 +106,8 @@ for channel in ${chosen[@]+"${chosen[@]}"}; do
       [ -n "$sheet_id" ] || die "Google Sheets needs the sheet ID."
       settings+=("\"google-sheets-id\": $(json_str "$sheet_id")")
       settings+=("\"google-sheets-tab\": $(json_str "$(ask "Sheet tab name" "Sheet1")")")
-      inputs+=('google-service-account-json: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}')
-      secrets+=("GOOGLE_SERVICE_ACCOUNT_JSON")
+      inputs+=('google-service-account-json: ${{ secrets.SWAB_GOOGLE_SERVICE_ACCOUNT_JSON }}')
+      secrets+=("SWAB_GOOGLE_SERVICE_ACCOUNT_JSON")
       ;;
     "") continue ;;
     *) die "unknown channel '$channel'." ;;
@@ -123,17 +123,17 @@ case "$ai" in
   anthropic | openai | gemini)
     settings+=("\"ai-provider\": \"$ai\"")
     settings+=("\"ai-model\": $(json_str "$(ask "Model name to use")")")
-    inputs+=('ai-api-key: ${{ secrets.GIT_SWABBED_AI_API_KEY }}')
-    secrets+=("GIT_SWABBED_AI_API_KEY")
+    inputs+=('ai-api-key: ${{ secrets.SWAB_AI_API_KEY }}')
+    secrets+=("SWAB_AI_API_KEY")
     ;;
   claude-code)
     settings+=("\"ai-provider\": \"claude-code\"")
     if confirm "Use a Claude subscription token (from 'claude setup-token') instead of an API key?" "y"; then
-      inputs+=('claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}')
-      secrets+=("CLAUDE_CODE_OAUTH_TOKEN")
+      inputs+=('claude-code-oauth-token: ${{ secrets.SWAB_CLAUDE_CODE_OAUTH_TOKEN }}')
+      secrets+=("SWAB_CLAUDE_CODE_OAUTH_TOKEN")
     else
-      inputs+=('ai-api-key: ${{ secrets.ANTHROPIC_API_KEY }}')
-      secrets+=("ANTHROPIC_API_KEY")
+      inputs+=('ai-api-key: ${{ secrets.SWAB_ANTHROPIC_API_KEY }}')
+      secrets+=("SWAB_ANTHROPIC_API_KEY")
     fi
     ;;
   *) die "unknown AI option '$ai'." ;;
