@@ -88,6 +88,11 @@ NOW = datetime.now(timezone.utc)
 LOOKBACK_DAYS = int(env("LOOKBACK_DAYS", "7"))
 SCAN_FILE = env("SCAN_FILE", "osv-results.json")
 SEEN_FILE = env("SEEN_FILE", ".clap-clinic/seen.json")
+# The packages and versions the last run saw, kept next to the seen list so
+# the same cache carries it between runs.
+PACKAGES_FILE = env(
+    "PACKAGES_FILE", os.path.join(os.path.dirname(SEEN_FILE), "packages.json")
+)
 # WATCH_REPOSITORY differs from GITHUB_REPOSITORY when one central workflow
 # scans other repos in the organisation.
 REPO = env("WATCH_REPOSITORY") or env("GITHUB_REPOSITORY", "this repo")
@@ -140,6 +145,65 @@ def save_seen(seen):
     os.makedirs(os.path.dirname(SEEN_FILE) or ".", exist_ok=True)
     with open(SEEN_FILE, "w") as f:
         json.dump(seen, f, indent=2)
+
+
+def read_report(path):
+    """Returns a scanner report as a dict, or None if it cannot be read."""
+    try:
+        with open(path) as f:
+            report = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return report if isinstance(report, dict) else None
+
+
+def package_snapshot(report, label=None):
+    """Lists the packages a scanner report names, by source:
+    {source: [[ecosystem, name, version], ...]}. The source is the lockfile
+    path, or label (for example "image <ref>") when one is given."""
+    snapshot = {}
+    for result in (report or {}).get("results") or []:
+        path = (result.get("source") or {}).get("path", "")
+        source = label or (os.path.relpath(path) if path else "")
+        entries = snapshot.setdefault(source, set())
+        for pkg in result.get("packages") or []:
+            info = pkg.get("package") or {}
+            entries.add((info.get("ecosystem", ""), info.get("name", "?"), info.get("version", "?")))
+    return {source: [list(e) for e in sorted(entries)] for source, entries in snapshot.items()}
+
+
+def load_packages():
+    """Returns the snapshot the last run saved, or None if there is none."""
+    try:
+        with open(PACKAGES_FILE) as f:
+            packages = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return packages if isinstance(packages, dict) else None
+
+
+def save_packages(packages):
+    os.makedirs(os.path.dirname(PACKAGES_FILE) or ".", exist_ok=True)
+    with open(PACKAGES_FILE, "w") as f:
+        json.dump(packages, f, indent=2, sort_keys=True)
+
+
+def new_packages(old, current):
+    """Returns {(source, name, version)} for packages in current that were
+    not in old. A new version of a package counts as new. Returns None when
+    there is no old snapshot to compare with."""
+    if old is None:
+        return None
+    new = set()
+    for source, entries in current.items():
+        before = {
+            tuple(e) for e in (old.get(source) or [])
+            if isinstance(e, (list, tuple)) and len(e) == 3
+        }
+        for ecosystem, name, version in entries:
+            if (ecosystem, name, version) not in before:
+                new.add((source, name, version))
+    return new
 
 
 def load_findings(seen, path=None, label=None):
@@ -216,10 +280,12 @@ def load_findings(seen, path=None, label=None):
     return findings
 
 
-def scan_images(seen):
+def scan_images(seen, packages=None, old_packages=None):
     """Scans the container images named in the images setting. The scanner
     pulls each one with Docker and reads its OS and language packages; no
-    container code is run."""
+    container code is run. Each image's packages are added to packages when
+    it is given; an image that cannot be scanned keeps its entry from
+    old_packages, so the next run does not see all its packages as new."""
     findings = []
     for number, image in enumerate(csv("IMAGES")):
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$", image):
@@ -230,10 +296,15 @@ def scan_images(seen):
             [env("OSV_SCANNER"), "scan", "image", "--format", "json", "--output", out, image],
             capture_output=True, text=True,
         )
+        label = f"image {image}"
         if result.returncode not in (0, 1):
             print(f"::warning::Could not scan image {image}: {result.stderr.strip()[-300:]}")
+            if packages is not None and label in (old_packages or {}):
+                packages[label] = old_packages[label]
             continue
-        findings += load_findings(seen, out, f"image {image}")
+        if packages is not None:
+            packages.update(package_snapshot(read_report(out), label))
+        findings += load_findings(seen, out, label)
     return findings
 
 
@@ -1020,7 +1091,11 @@ def main():
         print(f"::error::{err}")
 
     seen = load_seen()
-    findings = load_findings(seen) + scan_images(seen)
+    # osv-scanner writes no report when it finds no lockfiles, which leaves
+    # an empty snapshot for the repo's own lockfiles.
+    packages = package_snapshot(read_report(SCAN_FILE))
+    findings = load_findings(seen) + scan_images(seen, packages, load_packages())
+    save_packages(packages)
     set_output("findings-count", len(findings))
     if not findings:
         print(f"No new advisories in the last {LOOKBACK_DAYS} day(s) affect {REPO}.")
