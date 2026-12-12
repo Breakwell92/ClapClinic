@@ -86,8 +86,10 @@ class BaselineTestCase(GitSwabbedTestCase):
         capture = mock.patch.object(
             self.cc, "post_json", lambda url, data, headers=None: sent.append(data)
         )
-        with blocked, capture, contextlib.redirect_stdout(io.StringIO()):
+        out = io.StringIO()
+        with blocked, capture, contextlib.redirect_stdout(out):
             code = self.cc.main()
+        self.stdout = out.getvalue()
         payload = json.loads(json.dumps(sent[0])) if sent else None
         reported = sorted(f["id"] for f in payload["findings"]) if payload else []
         return code, reported, payload["title"] if payload else None, payload
@@ -215,6 +217,9 @@ class FailOnFindingsTest(BaselineTestCase):
         code, reported, _, _ = self.run_main()
         return code, reported
 
+    def errors(self):
+        return [l for l in self.stdout.splitlines() if l.startswith("::error::")]
+
     def test_old_advisories_on_a_first_run_do_not_fail_the_job(self):
         # Failing would stop actions/cache saving the snapshot, so every run
         # would be a first run reporting them all again.
@@ -222,15 +227,34 @@ class FailOnFindingsTest(BaselineTestCase):
         self.assertEqual(reported, sorted([OLD, UNDATED]))
         self.assertEqual(code, 0)
         self.assertTrue(self.snapshot_exists())
+        self.assertEqual(self.errors(), [])
 
     def test_a_fresh_advisory_on_a_first_run_still_fails_the_job(self):
         code, reported = self.outcome()
         self.assertIn(FRESH, reported)
         self.assertEqual(code, 1)
+        # Only the fresh advisory fails the job; the old baseline ones do not count.
+        self.assertEqual(self.errors(), [
+            "::error::fail-on-findings is on and 1 advisory was reported, so the job "
+            "fails. A failed job does not save the list of reported advisories, so the "
+            "next run reports it again until fixed."])
 
     def test_normal_run_still_fails(self):
         code, reported = self.outcome(BASELINE="false")
         self.assertEqual((code, reported), (1, [FRESH]))
+        self.assertEqual(len(self.errors()), 1)
+
+    def test_the_count_is_plural_when_several_fail_the_job(self):
+        self.outcome(BASELINE="true", LOOKBACK_DAYS="36500")
+        self.assertEqual(len(self.errors()), 1)
+        self.assertIn("is on and 2 advisories were reported", self.errors()[0])
+        self.assertIn("reports them again", self.errors()[0])
+
+    def test_no_message_when_the_setting_is_off(self):
+        self.reload(BASELINE="false")
+        code, reported, _, _ = self.run_main()
+        self.assertEqual((code, reported), (0, [FRESH]))
+        self.assertEqual(self.errors(), [])
 
     def test_malware_and_new_dependencies_count_on_a_baseline(self):
         base = {"baseline": True, "published": "2022-03-01", "malicious": False,

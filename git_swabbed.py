@@ -1804,7 +1804,13 @@ def main():
         # Old advisories a baseline reports do not fail the job: the cache
         # is only saved when the job succeeds, so failing would make every
         # later run a first run that reports all of them again.
-        if any(reported_without_baseline(f) for f in findings):
+        failing = sum(1 for f in findings if reported_without_baseline(f))
+        if failing:
+            one = failing == 1
+            print(f"::error::fail-on-findings is on and {failing} "
+                  f"{'advisory was' if one else 'advisories were'} reported, so the job fails. "
+                  "A failed job does not save the list of reported advisories, so the next "
+                  f"run reports {'it' if one else 'them'} again until fixed.")
             return 1
         print("fail-on-findings: only advisories older than the lookback were found "
               "by this baseline scan, so the job does not fail.")
