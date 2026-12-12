@@ -1,6 +1,9 @@
-# One workflow that watches every repo in the organisation.
-# Put it in a single repo (for example your-org/security) as
-# .github/workflows/clap-clinic.yml. The other repos need no changes.
+# One workflow that watches every repo in the organisation, or in a personal
+# account: gh repo list works for both (ORG below is the repo owner; set it to
+# a username or another organisation to watch that one). Put it in a single
+# repo (for example your-org/security) as .github/workflows/clap-clinic.yml.
+# The other repos need no changes. Offering it as a workflow template needs an
+# organisation: personal accounts have no workflow templates.
 #
 # It needs one secret, CLAP_CLINIC_ORG_TOKEN: a fine-grained personal access
 # token or GitHub App token that can read the repos you want watched. If you
@@ -22,20 +25,24 @@ jobs:
     outputs:
       list: ${{ steps.list.outputs.list }}
     steps:
-      - name: List the organisation's repos
+      - name: List the repos
         id: list
         env:
           GH_TOKEN: ${{ secrets.CLAP_CLINIC_ORG_TOKEN }}
           ORG: ${{ github.repository_owner }}
         run: |
-          # Skips archived repos and forks. To watch a fixed set instead, replace
-          # this with: list='["your-org/app","your-org/api"]'
+          # Skips archived repos and forks. ORG can be an organisation or a
+          # username. To watch a fixed set instead, replace this with:
+          # list='["your-org/app","your-org/api"]'
           list=$(gh repo list "$ORG" --no-archived --source --limit 250 \
             --json nameWithOwner | jq -c '[.[].nameWithOwner]')
           echo "list=$list" >> "$GITHUB_OUTPUT"
 
   watch:
     needs: repos
+    # With no repos to watch (none found, or all archived or forks) the
+    # matrix would be empty, which fails the run; skip the job instead.
+    if: needs.repos.outputs.list != '[]' && needs.repos.outputs.list != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
