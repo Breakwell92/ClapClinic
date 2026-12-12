@@ -1,0 +1,61 @@
+# Copies installer/ to the root of Breakwell92/gh-git-swabbed, the repo the
+# GitHub CLI installs the extension from (gh needs a repo named gh-<name> with
+# an executable of that name at its root). Edit the installer here only: each
+# push to main that touches installer/ replaces the extension repo's files
+# with a copy of installer/, keeping file modes, in one commit with the same
+# message.
+#
+# Needs the Actions secret INSTALLER_REPO_TOKEN: a fine-grained token with
+# access to gh-git-swabbed only and Contents: read and write. Without it the
+# job warns and does nothing.
+name: Split installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "installer/**"
+      - ".github/workflows/split-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: split-installer
+  cancel-in-progress: false
+
+jobs:
+  split:
+    name: Copy installer/ to gh-git-swabbed
+    if: github.repository == 'Breakwell92/GitSwabbed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check the token is set
+        id: token
+        env:
+          PAT: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: |
+          if [ -z "$PAT" ]; then
+            echo "::warning::INSTALLER_REPO_TOKEN is not set, so the installer was not copied to Breakwell92/gh-git-swabbed."
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.token.outputs.set == 'true'
+        with:
+          persist-credentials: false
+      - name: Copy installer/ to gh-git-swabbed
+        if: steps.token.outputs.set == 'true'
+        uses: danharrin/monorepo-split-github-action@14e42e2437f674b8987c1f50ca3689116aea1893 # v2.4.5
+        env:
+          PAT: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        with:
+          package_directory: installer
+          repository_organization: Breakwell92
+          repository_name: gh-git-swabbed
+          branch: main
+          user_name: github-actions[bot]
+          user_email: 41898282+github-actions[bot]@users.noreply.github.com

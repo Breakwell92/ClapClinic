@@ -12,6 +12,7 @@ FILES = [
     "example-org-workflow.yml",
     "installer/gh-git-swabbed",
     ".github/workflows/ci.yml",
+    ".github/workflows/split-installer.yml",
 ]
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$")
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
@@ -54,7 +55,8 @@ class ActionPinTest(unittest.TestCase):
                 self.assertEqual(len(versions), 1, versions)
 
     def test_checkout_keeps_persist_credentials_false(self):
-        for name in ["example-workflow.yml", "example-org-workflow.yml", "installer/gh-git-swabbed"]:
+        for name in ["example-workflow.yml", "example-org-workflow.yml", "installer/gh-git-swabbed",
+                     ".github/workflows/split-installer.yml"]:
             with open(os.path.join(ROOT, name)) as f:
                 text = f.read()
             with self.subTest(name=name):
