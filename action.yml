@@ -267,7 +267,7 @@ runs:
     # Remembers which advisories were already reported, so a multi-day lookback on
     # a daily schedule does not notify twice for the same advisory.
     - name: Restore list of advisories already reported
-      uses: actions/cache@v4
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .clap-clinic
         key: clap-clinic-seen-${{ inputs.repository }}-${{ github.run_id }}
