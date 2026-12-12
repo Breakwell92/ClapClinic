@@ -1,0 +1,65 @@
+# One workflow that watches every repo in the organisation.
+# Put it in a single repo (for example your-org/security) as
+# .github/workflows/clap-clinic.yml. The other repos need no changes.
+#
+# It needs one secret, CLAP_CLINIC_ORG_TOKEN: a fine-grained personal access
+# token or GitHub App token that can read the repos you want watched. If you
+# turn on create-pr or the github-issue channel, it also needs write access to
+# contents, pull requests and issues on those repos.
+name: Clap Clinic (all repos)
+
+on:
+  schedule:
+    - cron: "17 6 * * *" # every day at 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repos:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - name: List the organisation's repos
+        id: list
+        env:
+          GH_TOKEN: ${{ secrets.CLAP_CLINIC_ORG_TOKEN }}
+          ORG: ${{ github.repository_owner }}
+        run: |
+          # Skips archived repos and forks. To watch a fixed set instead, replace
+          # this with: list='["your-org/app","your-org/api"]'
+          list=$(gh repo list "$ORG" --no-archived --source --limit 250 \
+            --json nameWithOwner | jq -c '[.[].nameWithOwner]')
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  watch:
+    needs: repos
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false # one repo failing must not stop the others
+      max-parallel: 5
+      matrix:
+        repo: ${{ fromJSON(needs.repos.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repo }}
+          token: ${{ secrets.CLAP_CLINIC_ORG_TOKEN }}
+
+      - uses: your-org/clap-clinic@v1
+        with:
+          repository: ${{ matrix.repo }}
+          github-token: ${{ secrets.CLAP_CLINIC_ORG_TOKEN }}
+
+          # Everything else is set once here and applies to every repo.
+          # See example-workflow.yml for the full list of options.
+          ai-provider: ${{ vars.CLAP_CLINIC_AI_PROVIDER }}
+          ai-model: ${{ vars.CLAP_CLINIC_AI_MODEL }}
+          ai-api-key: ${{ secrets.CLAP_CLINIC_AI_API_KEY }}
+
+          notify: slack,webhook
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-url: ${{ secrets.CLAP_CLINIC_WEBHOOK_URL }}

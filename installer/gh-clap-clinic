@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# GitHub CLI extension that sets up Clap Clinic in the current repo.
+#
+# To publish: put this file at the root of a repo named gh-clap-clinic and
+# make it executable. People then run:
+#
+#   gh extension install your-org/gh-clap-clinic
+#   gh clap-clinic init
+#
+# It writes .github/workflows/clap-clinic.yml and a starter
+# .github/clap-clinic.json, then offers to set the secrets it needs.
+set -euo pipefail
+
+# Where the action itself is published. Change this before publishing.
+ACTION="${CLAP_CLINIC_ACTION:-your-org/clap-clinic@v1}"
+
+die() { echo "Error: $*" >&2; exit 1; }
+
+ask() { # ask "Question" "default"
+  local answer
+  read -r -p "$1${2:+ [$2]}: " answer || true
+  echo "${answer:-${2:-}}"
+}
+
+confirm() { # confirm "Question" "y|n"
+  case "$(ask "$1 (y/n)" "${2:-n}")" in y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
+}
+
+[ "${1:-}" = "init" ] || { echo "Usage: gh clap-clinic init [--force]"; exit 1; }
+force=false
+[ "${2:-}" = "--force" ] && force=true
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run this inside a git repository."
+workflow="$root/.github/workflows/clap-clinic.yml"
+config="$root/.github/clap-clinic.json"
+if ! $force && { [ -e "$workflow" ] || [ -e "$config" ]; }; then
+  die "Clap Clinic is already set up here. Use --force to overwrite."
+fi
+
+echo "Setting up Clap Clinic in $root"
+echo
+
+inputs=()       # lines for the workflow's "with:" block
+settings=()     # entries for the JSON config file
+secrets=()      # secrets the user must add
+permissions=("contents: read")
+
+# ---- Notifications
+channels=$(ask "Notification channels, comma separated (slack, jira, email, webhook, github-issue)" "slack")
+notify_json=""
+IFS=',' read -ra chosen <<< "$channels"
+for channel in "${chosen[@]}"; do
+  channel=$(echo "$channel" | tr -d '[:space:]')
+  case "$channel" in
+    slack)
+      inputs+=('slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}')
+      secrets+=("SLACK_WEBHOOK_URL")
+      ;;
+    jira)
+      inputs+=("jira-base-url: $(ask "Jira address" "https://your-company.atlassian.net")")
+      inputs+=('jira-email: ${{ secrets.JIRA_EMAIL }}')
+      inputs+=('jira-api-token: ${{ secrets.JIRA_API_TOKEN }}')
+      settings+=("\"jira-project-key\": \"$(ask "Jira project key" "SEC")\"")
+      secrets+=("JIRA_EMAIL" "JIRA_API_TOKEN")
+      ;;
+    email)
+      inputs+=("smtp-host: $(ask "SMTP server" "smtp.example.com")")
+      inputs+=('smtp-username: ${{ secrets.SMTP_USERNAME }}')
+      inputs+=('smtp-password: ${{ secrets.SMTP_PASSWORD }}')
+      settings+=("\"email-to\": \"$(ask "Send alerts to" "security@example.com")\"")
+      secrets+=("SMTP_USERNAME" "SMTP_PASSWORD")
+      ;;
+    webhook)
+      inputs+=('webhook-url: ${{ secrets.CLAP_CLINIC_WEBHOOK_URL }}')
+      secrets+=("CLAP_CLINIC_WEBHOOK_URL")
+      ;;
+    github-issue)
+      permissions+=("issues: write")
+      ;;
+    "") continue ;;
+    *) die "unknown channel '$channel'." ;;
+  esac
+  notify_json+="${notify_json:+, }\"$channel\""
+done
+[ -n "$notify_json" ] && settings+=("\"notify\": [$notify_json]")
+
+# ---- AI
+ai=$(ask "AI triage: none, anthropic, openai, gemini or claude-code" "none")
+case "$ai" in
+  none) ;;
+  anthropic | openai | gemini)
+    settings+=("\"ai-provider\": \"$ai\"")
+    settings+=("\"ai-model\": \"$(ask "Model name to use")\"")
+    inputs+=('ai-api-key: ${{ secrets.CLAP_CLINIC_AI_API_KEY }}')
+    secrets+=("CLAP_CLINIC_AI_API_KEY")
+    ;;
+  claude-code)
+    settings+=("\"ai-provider\": \"claude-code\"")
+    if confirm "Use a Claude subscription token (from 'claude setup-token') instead of an API key?" "y"; then
+      inputs+=('claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}')
+      secrets+=("CLAUDE_CODE_OAUTH_TOKEN")
+    else
+      inputs+=('ai-api-key: ${{ secrets.ANTHROPIC_API_KEY }}')
+      secrets+=("ANTHROPIC_API_KEY")
+    fi
+    ;;
+  *) die "unknown AI option '$ai'." ;;
+esac
+
+# ---- Extras
+if confirm "Open pull requests that update affected npm and Composer dependencies?" "n"; then
+  settings+=('"create-pr": true')
+  permissions=("contents: write" "pull-requests: write" "${permissions[@]:1}")
+fi
+if confirm "Add a ready-made prompt for a coding agent to each notification?" "n"; then
+  settings+=('"agent-prompt": true')
+fi
+
+# ---- Write the files
+mkdir -p "$root/.github/workflows"
+{
+  cat <<EOF
+name: Clap Clinic
+
+on:
+  schedule:
+    - cron: "17 6 * * *" # every day at 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+EOF
+  printf '  %s\n' "${permissions[@]}"
+  cat <<EOF
+
+concurrency:
+  group: clap-clinic
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # Other settings live in .github/clap-clinic.json
+      - uses: $ACTION
+EOF
+  if [ ${#inputs[@]} -gt 0 ]; then
+    echo "        with:"
+    printf '          %s\n' "${inputs[@]}"
+  fi
+} > "$workflow"
+
+{
+  echo "{"
+  echo '  "lookback-days": 2'"${settings:+,}"
+  for i in "${!settings[@]}"; do
+    comma=","
+    [ "$i" -eq $((${#settings[@]} - 1)) ] && comma=""
+    echo "  ${settings[$i]}$comma"
+  done
+  echo "}"
+} > "$config"
+
+echo
+echo "Wrote ${workflow#"$root"/}"
+echo "Wrote ${config#"$root"/}"
+
+# ---- Secrets
+if [ ${#secrets[@]} -gt 0 ]; then
+  echo
+  echo "This setup needs these repository secrets:"
+  printf '  %s\n' "${secrets[@]}"
+  if confirm "Set them now? You will be asked for each value, and it is not shown or stored locally" "y"; then
+    for name in "${secrets[@]}"; do
+      echo "Enter the value for $name:"
+      gh secret set "$name"
+    done
+  else
+    echo "Add them later with: gh secret set NAME"
+  fi
+fi
+
+echo
+echo "Next: commit the two files, push, then run the workflow once from the"
+echo "Actions tab (or: gh workflow run clap-clinic.yml) to check it works."

@@ -1,0 +1,17 @@
+{
+  "lookback-days": 7,
+  "exploit-signals": true,
+  "ai-provider": "claude-code",
+  "ai-code-context": true,
+  "create-pr": true,
+  "ai-fix": false,
+  "agent-prompt": true,
+  "notify": ["slack", "jira", "google-sheets"],
+  "slack-mention": "<@U012ABCDEF>",
+  "jira-project-key": "SEC",
+  "jira-issue-type": "Task",
+  "jira-labels": ["security", "ai-agent"],
+  "jira-assignee-account-id": "5b10ac8d82e05b22cc7d4ef5",
+  "google-sheets-id": "1AbCdEfGhIjKlMnOpQrStUvWxYz",
+  "google-sheets-tab": "Security log"
+}

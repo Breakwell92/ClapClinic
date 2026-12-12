@@ -1,0 +1,324 @@
+name: Clap Clinic
+description: >
+  Finds security advisories published in the last few days that affect this
+  repo's dependencies, triages them with an AI model of your choice, and
+  notifies Slack, Jira and/or email.
+branding:
+  icon: shield
+  color: red
+
+inputs:
+  # ---- What to check
+  repository:
+    description: >
+      owner/name of the repo that was checked out. Only set this when one
+      central workflow scans other repos; see example-org-workflow.yml.
+    default: ${{ github.repository }}
+  config-file:
+    description: >
+      Path to a JSON file in the repo holding non-sensitive settings, using the
+      same names as these inputs. An input given here always wins over the
+      file. Credentials and the addresses they are sent to are not accepted
+      from the file. Use "none" to ignore the file.
+    default: .github/clap-clinic.json
+  lookback-days:
+    description: How many days back to look for newly published advisories. Default 2.
+    default: ""
+  images:
+    description: >
+      Container images to scan as well, comma separated, for example
+      ghcr.io/your-org/app:latest. Each is pulled with Docker, so log in to
+      private registries in an earlier step. Covers OS packages and language
+      packages inside the image.
+    default: ""
+  exploit-signals:
+    description: >
+      Flags advisories on CISA's Known Exploited Vulnerabilities list, adds
+      EPSS scores, and lists the most dangerous first. On unless set to "false".
+    default: ""
+  scan-path:
+    description: Directory to scan for lockfiles (searched recursively).
+    default: "."
+  fail-on-findings:
+    description: Set to "true" to make the job fail when new advisories are found.
+    default: ""
+  osv-scanner-version:
+    description: osv-scanner release tag to use (for example v2.0.0), or "latest".
+    default: latest
+
+  # ---- AI (optional: leave blank to send the plain advisory list)
+  # Two tiers, depending on how you connect:
+  #   Advisor (anthropic, openai, gemini with an API key): sees only the
+  #     findings and a few lines of your code. It ranks urgency, estimates
+  #     exposure and writes the summary. It cannot read or change the repo.
+  #     Pair it with agent-prompt to hand the real investigation to a coding
+  #     agent of your own.
+  #   Agent (claude-code): runs on the runner with the repo checked out. It can
+  #     read the code to confirm exposure and, with ai-fix, write the fix.
+  ai-provider:
+    description: >
+      anthropic, openai or gemini call that provider's API with ai-api-key.
+      "openai" also covers OpenAI-compatible APIs (Azure, OpenRouter,
+      self-hosted) via ai-base-url. claude-code runs Claude Code on the runner
+      and works with a Claude subscription (claude-code-oauth-token) or an
+      Anthropic API key (ai-api-key); it can also read the repo to check usage.
+    default: ""
+  ai-model:
+    description: Model identifier for the chosen provider. Optional for claude-code.
+    default: ""
+  ai-api-key:
+    description: API key for the chosen provider. Pass it from a secret.
+    default: ""
+  claude-code-oauth-token:
+    description: >
+      For ai-provider claude-code with a Claude Pro or Max subscription: the
+      token printed by "claude setup-token". Pass it from a secret.
+    default: ""
+  ai-base-url:
+    description: Override the provider's API base URL (proxies, Azure, self-hosted).
+    default: ""
+
+  ai-code-context:
+    description: >
+      "true" sends the AI a few lines of this repo that reference each affected
+      package, so it can judge whether you use the vulnerable code. Set to
+      "false" to keep source lines out of the prompt.
+    default: ""
+
+  # ---- Fix pull requests (opt-in)
+  create-pr:
+    description: >
+      Set to "true" to open a pull request that updates affected npm
+      (package-lock.json) and Composer (composer.lock) dependencies within your
+      existing version constraints. Needs contents: write and
+      pull-requests: write permissions on the job.
+    default: ""
+  ai-fix:
+    description: >
+      Set to "true" (with create-pr and ai-provider claude-code) to let Claude
+      Code fix what a lockfile-only update cannot: it edits version constraints
+      and any code the upgrade breaks, and the changes go into the pull request
+      for review.
+    default: ""
+  ai-fix-allowed-tools:
+    description: >
+      Claude Code tools the AI may use while fixing. The default lets it read
+      and edit files but not run commands or use the web. Adding Bash lets it
+      run your tests, at the cost of running AI-chosen commands on the runner.
+      Default Read,Grep,Glob,Edit,Write.
+    default: ""
+  github-token:
+    description: Token used to open the pull request.
+    default: ${{ github.token }}
+
+  # ---- Notifications
+  agent-prompt:
+    description: >
+      Set to "true" to add a ready-made prompt to each notification that
+      someone can paste into their own coding agent (or that an agent picking
+      up the Jira ticket, issue or webhook can follow) to investigate and fix
+      the findings in the repo. Needs no AI itself.
+    default: ""
+  notify:
+    description: >
+      Which channels to use: a comma separated list of slack, jira, email,
+      webhook, github-issue, google-sheets. "auto" uses every channel that has its settings
+      filled in, except github-issue, which must be named.
+    default: ""
+
+  slack-webhook-url:
+    description: Slack incoming webhook URL. Pass it from a secret.
+    default: ""
+  slack-mention:
+    description: >
+      Text put at the start of the Slack message, for example <@U012ABCDEF> to
+      mention a person or a bot that starts work when mentioned, or <!here>.
+    default: ""
+
+  webhook-url:
+    description: >
+      Any URL to POST the findings to as JSON (Zapier, n8n, Make, or an
+      endpoint that starts an AI agent session). Pass it from a secret.
+    default: ""
+  webhook-auth-header:
+    description: Optional value for the Authorization header on that request.
+    default: ""
+
+  google-sheets-id:
+    description: >
+      ID of a Google Sheet to log every finding to, one row each (the long
+      code in the sheet's URL). Share the sheet with the service account.
+    default: ""
+  google-sheets-tab:
+    description: Name of the tab to append rows to. Default Sheet1.
+    default: ""
+  google-service-account-json:
+    description: Full JSON key of a Google service account. Pass it from a secret.
+    default: ""
+
+  issue-assignees:
+    description: For github-issue. GitHub logins to assign, comma separated.
+    default: ""
+  issue-labels:
+    description: For github-issue. Labels to add, comma separated. They must already exist.
+    default: ""
+  issue-mention:
+    description: >
+      For github-issue. Text added at the end of the issue, for example a
+      mention that triggers a coding agent installed on the repo.
+    default: ""
+
+  jira-base-url:
+    description: For example https://your-company.atlassian.net
+    default: ""
+  jira-project-key:
+    description: Key of the Jira project to create the issue in.
+    default: ""
+  jira-issue-type:
+    description: Jira issue type name. Default Task.
+    default: ""
+  jira-assignee-account-id:
+    description: >
+      Atlassian account ID to assign the issue to. This can be a person or an
+      AI agent account that picks up work assigned to it.
+    default: ""
+  jira-labels:
+    description: >
+      Labels for the Jira issue, comma separated. Useful as an automation
+      trigger. Default security,clap-clinic.
+    default: ""
+  jira-email:
+    description: Email of the Jira account that owns the API token.
+    default: ""
+  jira-api-token:
+    description: Jira API token. Pass it from a secret.
+    default: ""
+
+  smtp-host:
+    description: SMTP server host name.
+    default: ""
+  smtp-port:
+    description: SMTP port. 465 uses implicit TLS, anything else uses STARTTLS. Default 587.
+    default: ""
+  smtp-username:
+    description: SMTP user name.
+    default: ""
+  smtp-password:
+    description: SMTP password. Pass it from a secret.
+    default: ""
+  email-from:
+    description: From address. Defaults to smtp-username.
+    default: ""
+  email-to:
+    description: Recipient address, or several separated by commas.
+    default: ""
+
+outputs:
+  findings-count:
+    description: Number of new advisories found on this run.
+    value: ${{ steps.watch.outputs.findings-count }}
+  pr-url:
+    description: URL of the fix pull request, if one was opened.
+    value: ${{ steps.watch.outputs.pr-url }}
+
+runs:
+  using: composite
+  steps:
+    # Remembers which advisories were already reported, so a 2-day lookback on
+    # a daily schedule does not notify twice for the same advisory.
+    - name: Restore list of advisories already reported
+      uses: actions/cache@v4
+      with:
+        path: .clap-clinic
+        key: clap-clinic-seen-${{ inputs.repository }}-${{ github.run_id }}
+        restore-keys: clap-clinic-seen-${{ inputs.repository }}-
+
+    - name: Install osv-scanner
+      shell: bash
+      env:
+        OSV_VERSION: ${{ inputs.osv-scanner-version }}
+      run: |
+        case "$RUNNER_OS" in
+          Linux) os=linux ;;
+          macOS) os=darwin ;;
+          *) echo "::error::clap-clinic supports Linux and macOS runners only"; exit 1 ;;
+        esac
+        case "$RUNNER_ARCH" in
+          X64) arch=amd64 ;;
+          ARM64) arch=arm64 ;;
+          *) echo "::error::Unsupported runner architecture $RUNNER_ARCH"; exit 1 ;;
+        esac
+        repo=https://github.com/google/osv-scanner/releases
+        if [ "$OSV_VERSION" = "latest" ]; then
+          url="$repo/latest/download/osv-scanner_${os}_${arch}"
+        else
+          url="$repo/download/${OSV_VERSION}/osv-scanner_${os}_${arch}"
+        fi
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/osv-scanner" "$url"
+        chmod +x "$RUNNER_TEMP/osv-scanner"
+
+    - name: Match known advisories against this repo's lockfiles
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.scan-path }}
+      run: |
+        set +e
+        "$RUNNER_TEMP/osv-scanner" scan source --recursive --format json \
+          --output "$RUNNER_TEMP/osv-results.json" "$SCAN_PATH"
+        code=$?
+        # 0 = clean, 1 = vulnerabilities found, 128 = no lockfiles found
+        if [ "$code" -ne 0 ] && [ "$code" -ne 1 ] && [ "$code" -ne 128 ]; then
+          echo "::error::osv-scanner failed with exit code $code"
+          exit "$code"
+        fi
+
+    - name: Triage with AI and notify
+      id: watch
+      shell: bash
+      env:
+        WATCH_REPOSITORY: ${{ inputs.repository }}
+        CONFIG_FILE: ${{ inputs.config-file }}
+        IMAGES: ${{ inputs.images }}
+        EXPLOIT_SIGNALS: ${{ inputs.exploit-signals }}
+        LOOKBACK_DAYS: ${{ inputs.lookback-days }}
+        FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        SCAN_FILE: ${{ runner.temp }}/osv-results.json
+        SEEN_FILE: .clap-clinic/seen.json
+        AI_PROVIDER: ${{ inputs.ai-provider }}
+        AI_MODEL: ${{ inputs.ai-model }}
+        AI_API_KEY: ${{ inputs.ai-api-key }}
+        AI_BASE_URL: ${{ inputs.ai-base-url }}
+        AI_CODE_CONTEXT: ${{ inputs.ai-code-context }}
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
+        CREATE_PR: ${{ inputs.create-pr }}
+        AI_FIX: ${{ inputs.ai-fix }}
+        AI_FIX_ALLOWED_TOOLS: ${{ inputs.ai-fix-allowed-tools }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        OSV_SCANNER: ${{ runner.temp }}/osv-scanner
+        SCAN_PATH: ${{ inputs.scan-path }}
+        NOTIFY: ${{ inputs.notify }}
+        AGENT_PROMPT: ${{ inputs.agent-prompt }}
+        SLACK_WEBHOOK_URL: ${{ inputs.slack-webhook-url }}
+        SLACK_MENTION: ${{ inputs.slack-mention }}
+        WEBHOOK_URL: ${{ inputs.webhook-url }}
+        WEBHOOK_AUTH_HEADER: ${{ inputs.webhook-auth-header }}
+        GOOGLE_SHEETS_ID: ${{ inputs.google-sheets-id }}
+        GOOGLE_SHEETS_TAB: ${{ inputs.google-sheets-tab }}
+        GOOGLE_SERVICE_ACCOUNT_JSON: ${{ inputs.google-service-account-json }}
+        ISSUE_ASSIGNEES: ${{ inputs.issue-assignees }}
+        ISSUE_LABELS: ${{ inputs.issue-labels }}
+        ISSUE_MENTION: ${{ inputs.issue-mention }}
+        JIRA_ASSIGNEE_ACCOUNT_ID: ${{ inputs.jira-assignee-account-id }}
+        JIRA_LABELS: ${{ inputs.jira-labels }}
+        JIRA_BASE_URL: ${{ inputs.jira-base-url }}
+        JIRA_PROJECT_KEY: ${{ inputs.jira-project-key }}
+        JIRA_ISSUE_TYPE: ${{ inputs.jira-issue-type }}
+        JIRA_EMAIL: ${{ inputs.jira-email }}
+        JIRA_API_TOKEN: ${{ inputs.jira-api-token }}
+        SMTP_HOST: ${{ inputs.smtp-host }}
+        SMTP_PORT: ${{ inputs.smtp-port }}
+        SMTP_USERNAME: ${{ inputs.smtp-username }}
+        SMTP_PASSWORD: ${{ inputs.smtp-password }}
+        EMAIL_FROM: ${{ inputs.email-from }}
+        EMAIL_TO: ${{ inputs.email-to }}
+      run: python3 "$GITHUB_ACTION_PATH/clap_clinic.py"

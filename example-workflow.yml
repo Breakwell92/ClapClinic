@@ -1,0 +1,90 @@
+# Copy to .github/workflows/clap-clinic.yml in any repo you want watched.
+# Replace your-org/clap-clinic@v1 with wherever you publish the action.
+name: Clap Clinic
+
+on:
+  schedule:
+    - cron: "17 6 * * *" # every day at 06:17 UTC
+  workflow_dispatch: # lets you run it by hand from the Actions tab
+
+permissions:
+  contents: read
+  # For create-pr, use these instead, and switch on "Allow GitHub Actions to
+  # create and approve pull requests" in the repo's Actions settings:
+  # contents: write
+  # pull-requests: write
+
+concurrency:
+  group: clap-clinic
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: your-org/clap-clinic@v1
+        with:
+          # Non-sensitive settings can instead live in .github/clap-clinic.json
+          # in the repo (see example-config.json). Anything set here wins.
+          lookback-days: "2"
+          # Also scan container images (pulled with Docker):
+          # images: ghcr.io/your-org/app:latest
+
+          # AI triage is optional: leave ai-provider out for the plain list.
+          # Pick ONE of the ways to connect below.
+
+          # 1. An API key for Anthropic, OpenAI or Gemini:
+          ai-provider: ${{ vars.CLAP_CLINIC_AI_PROVIDER }} # anthropic | openai | gemini
+          ai-model: ${{ vars.CLAP_CLINIC_AI_MODEL }}
+          ai-api-key: ${{ secrets.CLAP_CLINIC_AI_API_KEY }}
+
+          # 2. A Claude Pro or Max subscription, no API key. Run
+          #    "claude setup-token" once and save the token as a secret:
+          # ai-provider: claude-code
+          # claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+          # 3. Claude Code with an Anthropic API key:
+          # ai-provider: claude-code
+          # ai-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+
+          # 4. Any OpenAI-compatible service (Azure, OpenRouter, self-hosted):
+          # ai-provider: openai
+          # ai-base-url: https://your-endpoint.example.com/v1
+          # ai-model: your-model
+          # ai-api-key: ${{ secrets.CLAP_CLINIC_AI_API_KEY }}
+
+          # Opt in to pull requests that update the affected dependencies.
+          # create-pr: "true"
+          # Also let the AI fix what a plain update cannot (claude-code only).
+          # ai-fix: "true"
+
+          # Pick the channels, then fill in only the ones you picked.
+          notify: slack,jira
+
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+          jira-base-url: https://your-company.atlassian.net
+          jira-project-key: SEC
+          # jira-assignee-account-id: 5b10ac8d82e05b22cc7d4ef5 # a person or an AI agent account
+          # jira-labels: security,ai-agent
+          jira-email: ${{ secrets.JIRA_EMAIL }}
+          jira-api-token: ${{ secrets.JIRA_API_TOKEN }}
+
+          # Hand-offs to your own automation:
+          # slack-mention: "<@U012ABCDEF>" # ping a person or bot in the Slack message
+          # webhook-url: ${{ secrets.CLAP_CLINIC_WEBHOOK_URL }} # findings as JSON to any URL
+          # For notify: github-issue (needs issues: write permission):
+          # issue-assignees: some-login
+          # issue-labels: security
+          # issue-mention: "@your-agent please fix these"
+
+          # Keep a running log in a Google Sheet, one row per finding:
+          # google-sheets-id: 1AbCdEfGhIjKlMnOpQrStUvWxYz
+          # google-service-account-json: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+
+          # smtp-host: smtp.example.com
+          # smtp-username: ${{ secrets.SMTP_USERNAME }}
+          # smtp-password: ${{ secrets.SMTP_PASSWORD }}
+          # email-to: security@example.com
