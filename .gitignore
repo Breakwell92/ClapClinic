@@ -1,2 +1,9 @@
+# Python bytecode
 __pycache__/
 *.pyc
+
+# Files a local run of clap_clinic.py writes: the seen list and package
+# snapshot, and scanner reports (osv-results.json and per-image
+# osv-results.json.image0.json).
+.clap-clinic/
+osv-results*.json
