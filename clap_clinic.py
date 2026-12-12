@@ -877,12 +877,13 @@ def severity_band(f):
             return "unknown"
         return ("critical" if score >= 9 else "high" if score >= 7
                 else "moderate" if score >= 4 else "low" if score > 0 else "unknown")
-    if value == "medium":
-        return "moderate"
+    # Other spellings, including Debian's and Ubuntu's for image findings.
+    value = {"medium": "moderate", "important": "high", "negligible": "low",
+             "unimportant": "low"}.get(value, value)
     return value if value in SEVERITY_BANDS else "unknown"
 
 
-def slack_overview(findings, triage, pr_url, prompt_text):
+def slack_overview(findings, triage, pr_url, prompt_text, prompt_fits=True):
     """A short Slack message: counts by severity, then the AI triage if there
     is one, or else one line per affected package, most urgent first. The
     full list goes to the run summary and the other channels instead. The fix
@@ -891,25 +892,38 @@ def slack_overview(findings, triage, pr_url, prompt_text):
     for f in findings:
         band = severity_band(f)
         counts[band] = counts.get(band, 0) + 1
+    tally = " · ".join(
+        f"{counts[band]} {band}{' severity' if band == 'unknown' else ''}"
+        for band in SEVERITY_BANDS if counts.get(band)
+    )
     exploited = sum(1 for f in findings if f.get("known_exploited"))
-    tally = ([f"{exploited} actively exploited"] if exploited else []) + [
-        f"{counts[band]} {band}" for band in SEVERITY_BANDS if counts.get(band)
-    ]
-    parts = [" · ".join(tally)] if tally else []
+    if exploited:
+        tally += f". {exploited} actively exploited."
+    parts = [tally] if tally else []
     if pr_url:
         parts.append(f"Fix pull request: {pr_url}")
     if triage:
         parts.append(triage.strip())
     else:
-        # Findings are already sorted most urgent first, so a package's first
-        # finding fixes its place in the list.
         packages = {}
         for f in findings:
             packages.setdefault((f["lockfile"], f["package"], f["installed_version"]), []).append(f)
+
+        def worst(group):
+            return min(SEVERITY_BANDS.index(severity_band(f)) for f in group)
+
+        # Malware, then actively exploited, then worst severity, then the
+        # highest exploit probability. The findings' own order (by EPSS) puts
+        # anything without a score last, whatever its severity.
+        ranked = sorted(packages.items(), key=lambda item: (
+            worst(item[1]) != 0,
+            not any(f.get("known_exploited") for f in item[1]),
+            worst(item[1]),
+            -max(f.get("epss", 0) for f in item[1]),
+        ))
         lines = []
-        for (lockfile, package, version), group in list(packages.items())[:SLACK_PACKAGES_LIMIT]:
-            band = next((b for b in SEVERITY_BANDS if any(severity_band(f) == b for f in group)),
-                        "unknown")
+        for (lockfile, package, version), group in ranked[:SLACK_PACKAGES_LIMIT]:
+            band = SEVERITY_BANDS[worst(group)]
             direct = ", direct" if any(f.get("direct_dependency") for f in group) else ""
             notes = [f"{len(group)} advisor{'y' if len(group) == 1 else 'ies'}"]
             kev = sum(1 for f in group if f.get("known_exploited"))
@@ -929,18 +943,26 @@ def slack_overview(findings, triage, pr_url, prompt_text):
     if RUN_URL:
         parts.append(f"Full list and details: {RUN_URL}")
     if prompt_text:
-        parts.append(prompt_text)
+        # A cut prompt would hand an agent part of the list as if it were all
+        # of it, so it goes in whole or not at all.
+        parts.append(prompt_text if prompt_fits else
+                     "The prompt for a coding agent is too long for this message: "
+                     f"see the run summary{f' ({RUN_URL})' if RUN_URL else ''}.")
     return "\n\n".join(parts)
 
 
 def notify_slack(title, body, ctx):
+    # Slack gets its own short overview, built from ctx; body (the full list)
+    # goes to the other channels and the run summary.
     url = env("SLACK_WEBHOOK_URL")
     workflow = is_slack_workflow(url)
     limit = SLACK_MAX_LENGTH or (SLACK_WORKFLOW_LIMIT if workflow else SLACK_LIMIT)
     mention = env("SLACK_MENTION")
     prefix = f"{mention} " if mention else ""
-    summary = slack_overview(ctx.get("findings") or [], ctx.get("triage"), ctx.get("pr_url"),
-                             ctx.get("agent_prompt"))
+    args = (ctx.get("findings") or [], ctx.get("triage"), ctx.get("pr_url"), ctx.get("agent_prompt"))
+    summary = slack_overview(*args)
+    if len(f"{prefix}*{title}*\n\n{summary}") > limit:
+        summary = slack_overview(*args, prompt_fits=False)
     payload = {"text": fit(f"{prefix}*{title}*\n\n{summary}", limit)}
     if workflow:
         # Workflow Builder can only use top-level keys as variables, and they

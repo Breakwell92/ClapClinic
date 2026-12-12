@@ -85,8 +85,6 @@ class FitTest(ClapClinicTestCase):
 class NotifierSizeTest(ClapClinicTestCase):
     env = dict(
         RUN_ENV,
-        SLACK_WEBHOOK_URL="https://hooks.example.test/slack",
-        SLACK_MENTION="<!here>",
         JIRA_BASE_URL="https://jira.example.test",
         JIRA_EMAIL="bot@example.test",
         JIRA_API_TOKEN="token",

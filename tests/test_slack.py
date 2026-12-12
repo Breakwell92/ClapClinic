@@ -67,7 +67,7 @@ class OverviewTest(SlackTestCase):
         self.assertLess(len(text), 1000)  # the old full list was ~17,600
         self.assertNotIn("the full list", text)
         self.assertTrue(text.startswith(f"*{TITLE}*\n\n"))
-        self.assertIn("2 actively exploited · 14 critical · 9 high · 66 moderate", text)
+        self.assertIn("\n14 critical · 9 high · 66 moderate. 2 actively exploited.\n", text)
         self.assertIn(f"Fix pull request: {PR_URL}", text)
         self.assertTrue(text.endswith(f"Full list and details: {RUN_URL}"))
         lines = [l for l in text.splitlines() if l.startswith("• ")]
@@ -78,6 +78,32 @@ class OverviewTest(SlackTestCase):
             "• lodash 4.17.20 (package-lock.json, direct): 4 advisories, worst high",
             "• guzzlehttp/guzzle 7.4.0 (composer.lock): 13 advisories, worst moderate",
         ])
+
+    def test_packages_are_ranked_by_severity_not_by_the_findings_order(self):
+        # main() sorts by EPSS, so a critical package with no EPSS score comes
+        # after every scored one; the overview must still name it first.
+        findings = ([finding(f"low{n}", "LOW", 0, epss=0.02) for n in range(11)]
+                    + [finding("crit", "CRITICAL", 0)])
+        lines = [l for l in self.send(findings)[1]["text"].splitlines() if l.startswith("• ")]
+        self.assertTrue(lines[0].startswith("• crit 1.0.0"), lines[0])
+
+    def test_ranking_order(self):
+        findings = [
+            finding("moderate-high-epss", "MODERATE", 0, epss=0.9),
+            finding("critical", "CRITICAL", 0),
+            finding("high-low-epss", "HIGH", 0, epss=0.01),
+            finding("high-high-epss", "HIGH", 0, epss=0.5),
+            finding("low-exploited", "LOW", 0, known_exploited=True),
+            finding("evil", "MALICIOUS", 0, malicious=True),
+        ]
+        names = [l.split()[1] for l in self.send(findings)[1]["text"].splitlines() if l.startswith("• ")]
+        self.assertEqual(names, ["evil", "low-exploited", "critical", "high-high-epss",
+                                 "high-low-epss", "moderate-high-epss"])
+
+    def test_unknown_severity_is_named_as_such(self):
+        text = self.send([finding("odd", "whatever", 0)])[1]["text"]
+        self.assertIn("1 unknown severity", text)
+        self.assertIn("• odd 1.0.0 (package-lock.json): 1 advisory\n", text + "\n")
 
     def test_pr_link_comes_before_the_package_list(self):
         text = self.send()[1]["text"]
@@ -116,7 +142,8 @@ class OverviewTest(SlackTestCase):
 
     def test_severity_bands(self):
         for severity, band in [("CRITICAL", "critical"), ("HIGH", "high"), ("MODERATE", "moderate"),
-                               ("MEDIUM", "moderate"), ("LOW", "low"), ("CVSS 9.0", "critical"),
+                               ("MEDIUM", "moderate"), ("LOW", "low"), ("important", "high"),
+                               ("negligible", "low"), ("unimportant", "low"), ("CVSS 9.0", "critical"),
                                ("CVSS 7.5", "high"), ("CVSS 4.0", "moderate"), ("CVSS 0.1", "low"),
                                ("CVSS 0", "unknown"), ("CVSS ?", "unknown"), ("unknown", "unknown"),
                                ("", "unknown")]:
@@ -125,7 +152,15 @@ class OverviewTest(SlackTestCase):
         self.assertEqual(self.cc.severity_band({"severity": "LOW", "malicious": True}), "malicious")
 
 
+LONG_PROMPT = "PROMPT FOR A CODING AGENT:\n\n" + "\n".join(
+    f"- pkg {n}: GHSA-{n:04d}, fixed in 9.9.9. https://osv.dev/{n}" + "x" * 60 for n in range(30))
+
+
 class ClassicWebhookTest(SlackTestCase):
+    def test_a_long_agent_prompt_fits_a_classic_webhook_whole(self):
+        text = self.send(prompt=LONG_PROMPT)[1]["text"]
+        self.assertTrue(text.endswith(LONG_PROMPT))
+
     def test_payload_is_text_only(self):
         url, payload = self.send()
         self.assertEqual(url, CLASSIC)
@@ -158,6 +193,21 @@ class WorkflowTriggerTest(SlackTestCase):
                 self.assertEqual(len(payload[key]), self.cc.SLACK_WORKFLOW_LIMIT)
                 self.assertTrue(payload[key].endswith(NOTE))
         self.assertTrue(payload["text"].startswith(f"<!here> *{TITLE}*"))
+
+    def test_an_agent_prompt_too_long_for_the_message_is_left_out_whole(self):
+        _, payload = self.send(prompt=LONG_PROMPT)
+        for key in ("text", "summary"):
+            with self.subTest(key=key):
+                self.assertNotIn("PROMPT FOR A CODING AGENT", payload[key])
+                self.assertNotIn("truncated", payload[key])
+                self.assertTrue(payload[key].endswith(
+                    "The prompt for a coding agent is too long for this message: "
+                    f"see the run summary ({RUN_URL})."))
+                self.assertIn("guzzlehttp/guzzle", payload[key])
+
+    def test_a_short_agent_prompt_is_kept(self):
+        _, payload = self.send(prompt="PROMPT FOR A CODING AGENT: fix it")
+        self.assertTrue(payload["text"].endswith("PROMPT FOR A CODING AGENT: fix it"))
 
     def test_the_sandbox_batch_fits_without_a_cut(self):
         _, payload = self.send()
