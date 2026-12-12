@@ -12,11 +12,12 @@ installer=$1
 out=$2
 mkdir -p "$out/repo" "$out/bin"
 
-# git: only "rev-parse --show-toplevel" is used.
-cat > "$out/bin/git" <<STUB
+# git: only "rev-parse --show-toplevel" is used. The repo path comes from
+# the environment, so no character in it can break the stub.
+cat > "$out/bin/git" <<'STUB'
 #!/bin/sh
-[ "\$1 \$2" = "rev-parse --show-toplevel" ] && { echo "$out/repo"; exit 0; }
-echo "stub git: unexpected \$*" >&2; exit 1
+[ "$1 $2" = "rev-parse --show-toplevel" ] && { printf '%s\n' "$STUB_REPO"; exit 0; }
+echo "stub git: unexpected $*" >&2; exit 1
 STUB
 # gh: setting secrets is declined in the answers, so any call is a failure.
 cat > "$out/bin/gh" <<'STUB'
@@ -25,4 +26,4 @@ echo "stub gh: unexpected $*" >&2; exit 1
 STUB
 chmod +x "$out/bin/git" "$out/bin/gh"
 
-PATH="$out/bin:$PATH" bash "$installer" init
+STUB_REPO="$out/repo" PATH="$out/bin:$PATH" bash "$installer" init

@@ -69,15 +69,18 @@ jobs:
         run: docker run --rm -v "$PWD:/src:ro" "$BASH32_IMAGE" bash -n /src/installer/gh-clap-clinic
       - name: Run the installer in bash:3.2 with piped answers
         # Stub git and gh (tests/run_installer.sh). "slack" is the plain
-        # case; "tricky" puts quotes, colons, a backslash and a # in answers.
+        # case; "tricky" puts quotes, colons, a backslash and a # in answers;
+        # "empty" chooses no channel, so every list the installer expands is
+        # empty (bash 3.2 with set -u aborted on that).
         run: |
           gen="$RUNNER_TEMP/installer"
           mkdir -p "$gen"
           printf 'slack\nnone\nn\nn\nn\n' > "$gen/slack.txt"
+          printf ',\nnone\nn\nn\n' > "$gen/empty.txt"
           printf '%s\n' 'jira, email' "https://x.atlassian.net/a\"b: c'd" 'K"E: Y\Z' \
             'smtp: "x" # not a comment' 'a"b:c@example.com' anthropic 'm"o: d\el' y y n \
             > "$gen/tricky.txt"
-          for run in slack tricky; do
+          for run in slack tricky empty; do
             docker run --rm -i -v "$PWD:/src:ro" -v "$gen:/out" "$BASH32_IMAGE" \
               bash /src/tests/run_installer.sh /src/installer/gh-clap-clinic "/out/$run" \
               < "$gen/$run.txt"
@@ -93,7 +96,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
       - name: actionlint the generated workflows
         run: |
-          for run in slack tricky; do
+          for run in slack tricky empty; do
             (cd "$RUNNER_TEMP/installer/$run/repo" &&
               "$RUNNER_TEMP/actionlint" -no-color .github/workflows/clap-clinic.yml)
           done
