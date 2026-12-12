@@ -1053,7 +1053,10 @@ def create_fix_pr(findings, triage):
         resolved = [f for f in fixable if f["lockfile"] in modified]
         verified = False
     else:
-        resolved = [f for f in findings if f["key"] not in still]
+        # Only a lockfile updated here can have been fixed by this PR. Image
+        # findings in particular are keyed with "|image ...", which the
+        # source re-scan never returns, so they would always look cleared.
+        resolved = [f for f in findings if f["lockfile"] in by_lock and f["key"] not in still]
         verified = True
     unresolved = [f for f in findings if f not in resolved]
     if not resolved:
