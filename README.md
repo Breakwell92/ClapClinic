@@ -135,7 +135,7 @@ error and fails the job, which also stops the cache saving (see
 | AI | `ai-provider`, `ai-model`, `ai-api-key`, `ai-base-url`, `claude-code-oauth-token`, `ai-code-context` |
 | Fixes | `create-pr`, `ai-fix`, `ai-fix-allowed-tools`, `github-token` |
 | Notifications | `notify`, `agent-prompt` |
-| Slack | `slack-webhook-url`, `slack-mention` |
+| Slack | `slack-webhook-url`, `slack-mention`, `slack-max-length` |
 | Jira | `jira-base-url`, `jira-email`, `jira-api-token`, `jira-project-key`, `jira-issue-type`, `jira-assignee-account-id`, `jira-labels` |
 | Email | `smtp-host`, `smtp-port`, `smtp-tls`, `smtp-username`, `smtp-password`, `email-from`, `email-to` |
 | GitHub issue | `issue-assignees`, `issue-labels`, `issue-mention` |
@@ -241,6 +241,14 @@ changed.
 - **Jira**: `jira-assignee-account-id` and `jira-labels`, for automations that
   act on assignment or labels.
 - **Slack**: `slack-mention` to ping a person or bot.
+  `slack-webhook-url` can also be a Workflow Builder webhook trigger
+  (`hooks.slack.com/triggers/...`). Its message step takes far less text than
+  an incoming webhook, so the message is cut to 3000 characters with a link
+  to the run (change it with `slack-max-length`). The trigger also gets these
+  text variables, which you can declare in the trigger and place in the
+  message: `text` (the whole message), `title`, `repository`, `count`,
+  `run_url` and `pull_request_url` (empty when there is none). A message
+  step that fails inside Slack is not reported back to the action.
 - **GitHub issue**: `issue-assignees`, `issue-labels`, `issue-mention`.
 - **Webhook**: the findings as JSON to any URL, including the agent prompt.
 - **Google Sheets**: one row per finding as a running log.

@@ -156,7 +156,15 @@ inputs:
     default: ""
 
   slack-webhook-url:
-    description: Slack incoming webhook URL. Pass it from a secret.
+    description: >
+      Slack incoming webhook URL, or a Workflow Builder webhook trigger URL
+      (hooks.slack.com/triggers/...). Pass it from a secret.
+    default: ""
+  slack-max-length:
+    description: >
+      Longest Slack message, in characters, before the list is cut with a link
+      to the run. Default 3000 for Workflow Builder triggers and 39000 for
+      incoming webhooks.
     default: ""
   slack-mention:
     description: >
@@ -368,6 +376,7 @@ runs:
         AGENT_PROMPT: ${{ inputs.agent-prompt }}
         SLACK_WEBHOOK_URL: ${{ inputs.slack-webhook-url }}
         SLACK_MENTION: ${{ inputs.slack-mention }}
+        SLACK_MAX_LENGTH: ${{ inputs.slack-max-length }}
         WEBHOOK_URL: ${{ inputs.webhook-url }}
         WEBHOOK_AUTH_HEADER: ${{ inputs.webhook-auth-header }}
         GOOGLE_SHEETS_ID: ${{ inputs.google-sheets-id }}

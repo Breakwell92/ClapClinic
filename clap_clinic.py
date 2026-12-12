@@ -47,7 +47,7 @@ INPUT_ONLY = {
 FILE_SETTINGS = {
     "lookback-days", "images", "fail-on-findings", "exploit-signals", "ai-provider", "ai-model",
     "ai-code-context", "create-pr", "ai-fix", "ai-fix-allowed-tools", "agent-prompt", "notify",
-    "slack-mention", "jira-project-key", "jira-issue-type", "jira-assignee-account-id",
+    "slack-mention", "slack-max-length", "jira-project-key", "jira-issue-type", "jira-assignee-account-id",
     "jira-labels", "jira-email", "smtp-port", "smtp-username", "email-from", "email-to",
     "issue-assignees", "issue-labels", "issue-mention", "google-sheets-id",
     "google-sheets-tab", "new-dependency-check", "new-dependency-lookback", "baseline",
@@ -806,6 +806,10 @@ def csv(name, default=""):
 # Message size limits, in characters, kept a little under each service's own
 # so a large batch is cut short instead of rejected.
 SLACK_LIMIT = 39000
+# A Slack Workflow Builder trigger passes text into a workflow's message step,
+# which rejects far less than an incoming webhook does (about 3,000 characters
+# per text block), and fails inside Slack where this action cannot see it.
+SLACK_WORKFLOW_LIMIT = 3000
 JIRA_LIMIT = 32000
 GITHUB_ISSUE_LIMIT = 65000
 
@@ -824,10 +828,55 @@ def fit(body, limit):
     return (body[:cut].rstrip() + note)[:limit]
 
 
+def slack_max_length():
+    """Returns the slack-max-length setting as a number, or None when unset."""
+    value = env("SLACK_MAX_LENGTH")
+    if not value:
+        return None
+    try:
+        length = int(value)
+        if not 200 <= length <= SLACK_LIMIT:
+            raise ValueError
+        return length
+    except ValueError:
+        CONFIG_ERRORS.append(
+            f"slack-max-length must be a number from 200 to {SLACK_LIMIT}, not '{value}'; "
+            "using the default"
+        )
+        return None
+
+
+SLACK_MAX_LENGTH = slack_max_length()
+
+
+def is_slack_workflow(url):
+    """True for a Slack Workflow Builder webhook trigger, as opposed to a
+    classic incoming webhook (hooks.slack.com/services/...)."""
+    parsed = urllib.parse.urlparse(url)
+    return (parsed.hostname or "").lower() == "hooks.slack.com" and (
+        parsed.path.startswith("/triggers/") or parsed.path.startswith("/workflows/")
+    )
+
+
 def notify_slack(title, body, ctx):
+    url = env("SLACK_WEBHOOK_URL")
+    workflow = is_slack_workflow(url)
+    limit = SLACK_MAX_LENGTH or (SLACK_WORKFLOW_LIMIT if workflow else SLACK_LIMIT)
     mention = env("SLACK_MENTION")
     prefix = f"{mention} " if mention else ""
-    post_json(env("SLACK_WEBHOOK_URL"), {"text": fit(f"{prefix}*{title}*\n\n{body}", SLACK_LIMIT)})
+    payload = {"text": fit(f"{prefix}*{title}*\n\n{body}", limit)}
+    if workflow:
+        # Workflow Builder can only use top-level keys as variables, and they
+        # are all text. Empty strings rather than null, so every declared
+        # variable is always present.
+        payload.update({
+            "title": title,
+            "repository": REPO,
+            "count": str(len(ctx.get("findings") or [])),
+            "run_url": RUN_URL or "",
+            "pull_request_url": ctx.get("pr_url") or "",
+        })
+    post_json(url, payload)
 
 
 def notify_jira(title, body, ctx):
