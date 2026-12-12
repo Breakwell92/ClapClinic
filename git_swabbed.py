@@ -1784,11 +1784,18 @@ def set_output(name, value):
 
 # ---------------------------------------------------------- code scanning --
 
-def sarif_category():
+def sarif_category(root=None):
     """The code scanning category: an upload replaces the alerts of the last
     upload with the same one. Each scan-path gets its own, so two jobs that
-    scan different folders of one repo do not close each other's alerts."""
-    path = os.path.normpath(env("SCAN_PATH", ".")).replace(os.sep, "/").strip("/")
+    scan different folders of one repo do not close each other's alerts. An
+    absolute scan-path inside the repo is taken from the repo root, so the
+    category does not depend on where the runner checked it out."""
+    path = env("SCAN_PATH", ".")
+    if os.path.isabs(path):
+        inside = os.path.relpath(os.path.realpath(path), os.path.realpath(root or os.getcwd()))
+        if inside != ".." and not inside.startswith(".." + os.sep):
+            path = inside
+    path = os.path.normpath(path).replace(os.sep, "/").strip("/")
     return "git-swabbed/" if path in ("", ".") else f"git-swabbed/{path}/"
 
 
@@ -1821,7 +1828,7 @@ def sarif_uri(lockfile, root=None):
         return None
     # realpath on both sides: git gives the root with symlinks resolved.
     path = os.path.relpath(os.path.realpath(lockfile), os.path.realpath(root or os.getcwd()))
-    if path == "." or path.startswith(".."):
+    if path in (".", "..") or path.startswith(".." + os.sep):
         return None
     return path.replace(os.sep, "/")
 
@@ -1878,7 +1885,7 @@ def sarif_report(findings, root=None):
             "tool": {"driver": {"name": "GitSwabbed",
                                 "informationUri": "https://github.com/Breakwell92/GitSwabbed",
                                 "rules": list(rules.values())}},
-            "automationDetails": {"id": sarif_category()},
+            "automationDetails": {"id": sarif_category(root)},
             "results": results,
         }],
     }
@@ -1967,6 +1974,11 @@ def upload_sarif(sha=None, root=None):
             print("::notice::Advisories in container images are not uploaded to code scanning: "
                   "an alert needs a file in the repo to point at.")
         report = sarif_report(advisories, root)
+        dropped = len(advisories) - len(report["runs"][0]["results"])
+        if dropped:
+            print(f"::notice::{dropped} advisor{'y' if dropped == 1 else 'ies'} in lockfiles "
+                  "outside the repo were not uploaded to code scanning, as an alert must "
+                  "point at a file in the repo.")
         path = f"{SCAN_FILE}.sarif"
         with open(path, "w") as f:
             json.dump(report, f)

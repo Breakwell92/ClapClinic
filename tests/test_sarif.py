@@ -175,6 +175,21 @@ class SarifReportTest(SarifTestCase):
                 os.environ["SCAN_PATH"] = path
                 self.assertEqual(self.report()["runs"][0]["automationDetails"]["id"], category)
 
+    def test_an_absolute_scan_path_is_taken_from_the_repo_root(self):
+        root = os.path.realpath(self.tmpdir)
+        for path, category in [(os.path.join(root, "app"), "git-swabbed/app/"),
+                               (root, "git-swabbed/"),
+                               (os.path.join(root, "app", ".."), "git-swabbed/")]:
+            with self.subTest(path=path):
+                os.environ["SCAN_PATH"] = path
+                self.assertEqual(self.cc.sarif_category(root), category)
+
+    def test_a_folder_starting_with_dots_is_inside_the_repo(self):
+        os.makedirs(os.path.join(self.tmpdir, "..cache"))
+        lockfile = os.path.join(self.tmpdir, "..cache", "package-lock.json")
+        self.assertEqual(self.cc.sarif_uri(lockfile, self.tmpdir), "..cache/package-lock.json")
+        self.assertIsNone(self.cc.sarif_uri(os.path.dirname(self.tmpdir), self.tmpdir))
+
     def test_paths_are_from_the_repo_root_and_outside_ones_are_left_out(self):
         root = os.path.dirname(self.tmpdir)  # the checkout is a folder inside the repo
         uris = {r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
@@ -268,6 +283,30 @@ class UploadTest(SarifTestCase):
     def test_other_failure_warns(self):
         self.upload([(False, "HTTP 502: Bad gateway")])
         self.assertIn("::warning::Could not upload code scanning alerts: HTTP 502", self.out)
+
+    def test_lockfiles_outside_the_repo_get_a_notice(self):
+        inside = os.path.join(self.tmpdir, "app")  # repo root below package-lock.json
+        with mock.patch.object(self.cc, "gh_api", lambda *a, **k: (False, "HTTP 502")), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.cc.upload_sarif("a" * 40, inside)
+        self.assertRegex(out.getvalue(), r"::notice::\d+ advisories in lockfiles outside the repo")
+        with mock.patch.object(self.cc, "gh_api", lambda *a, **k: (False, "HTTP 502")), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.cc.upload_sarif("a" * 40, self.tmpdir)
+        self.assertNotIn("outside the repo", out.getvalue())
+
+    def test_multi_line_processing_errors_stay_in_one_annotation(self):
+        self.upload([(True, {"id": "up1"}),
+                     (True, {"processing_status": "failed", "errors": ["one\n::error::two"]})])
+        self.assertIn("one%0A::error::two", self.out)
+        self.assertNotIn("\n::error::", self.out)
+
+    def test_multi_line_exceptions_stay_in_one_annotation(self):
+        with mock.patch.object(self.cc, "sarif_report", side_effect=ValueError("one\n::error::two")), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.cc.upload_sarif()
+        self.assertIn("one%0A::error::two", out.getvalue())
+        self.assertNotIn("\n::error::", out.getvalue())
 
     def test_processing_failure_warns_with_github_errors(self):
         self.upload([(True, {"id": "up1"}),

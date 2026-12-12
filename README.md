@@ -353,7 +353,9 @@ notifications, not instead of them:
 - Only the repo the workflow runs in: the organisation-wide workflow, and
   pull requests from forks, skip the upload with a notice.
 - Each `scan-path` keeps its own set of alerts, so jobs that scan different
-  folders of one repo don't close each other's. Alerts point at the lockfile
+  folders of one repo don't close each other's. If you change `scan-path`,
+  the old path's alerts stay open until you delete its configuration on the
+  repo's code scanning tool status page. Alerts point at the lockfile
   from the repo root; with a fix pull request, they belong to the commit that
   was scanned, not the fix.
 - The SARIF file is also given as the `sarif-file` output, for anyone who
