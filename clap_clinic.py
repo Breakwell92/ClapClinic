@@ -621,20 +621,24 @@ long one, and the full list of findings is sent with it.
 2. Then, grouped by package with the most urgent package first, at most 5 \
 packages, each in no more than 3 short lines (about 40 words): the package \
 and installed version, the most serious issue (severity, and how likely it is \
-to be exploitable in a typical deployment, naming its advisory ID), and the \
-version to upgrade to. Do not list every advisory.
+to be exploitable in a typical deployment, naming its advisory ID), whether \
+this repo uses it (rule 3), and the version to upgrade to. Do not list every \
+advisory. Malicious packages (rule 5) do not count toward the 5: name every \
+one of them as malware.
 3. Where a finding has direct_dependency, usage_count or usages (lines from \
 this repo that reference the package), use them to say whether this repo is \
-likely to touch the vulnerable code. When there is no usage data, say nothing \
-about usage for that package, and never call the repo unaffected just because \
-no usages were found.
+likely to touch the vulnerable code, and say plainly when the usages do not \
+show it either way. When there is no usage data, say nothing about usage for \
+that package, and never call the repo unaffected just because no usages were \
+found.
 4. A finding with known_exploited true is on CISA's list of vulnerabilities \
-being exploited in the wild: treat it as the most urgent. epss is the \
+being exploited in the wild: treat it as the most urgent after malware. epss is the \
 estimated probability (0 to 1) of exploitation in the next 30 days.
 5. A finding with malicious true is a package reported as malware, not a bug: \
 put it first and say it must be removed and any exposed secrets rotated.
 6. If you left any packages from the findings below out, end with one line \
-naming them.
+naming them; otherwise write nothing about it. Do not say whether anything \
+beyond these findings was covered: a note about that is added for you.
 
 Findings (JSON):
 {findings}

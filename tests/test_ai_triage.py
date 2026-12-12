@@ -129,6 +129,12 @@ class AiTriageTest(ClapClinicTestCase):
         self.assertIn("grouped by package", prompt)
         # Saying "no usage data" for every package used up the word limit.
         self.assertIn("say nothing about usage", prompt)
+        self.assertNotIn("under 300 words in total", prompt)
+        # Malware is never squeezed out by the package cap.
+        self.assertIn("do not count toward the 5", prompt)
+        self.assertIn("most urgent after malware", prompt)
+        # No "nothing was left out" line to contradict the coverage note.
+        self.assertIn("otherwise write nothing about it", prompt)
         # The old instruction asked for detail on every finding, which cannot
         # fit 30 findings into 300 words.
         self.assertNotIn("for each finding", prompt.lower())
