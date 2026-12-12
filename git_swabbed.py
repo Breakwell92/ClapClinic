@@ -1784,7 +1784,14 @@ def set_output(name, value):
 
 # ---------------------------------------------------------- code scanning --
 
-SARIF_CATEGORY = "git-swabbed/"
+def sarif_category():
+    """The code scanning category: an upload replaces the alerts of the last
+    upload with the same one. Each scan-path gets its own, so two jobs that
+    scan different folders of one repo do not close each other's alerts."""
+    path = os.path.normpath(env("SCAN_PATH", ".")).replace(os.sep, "/").strip("/")
+    return "git-swabbed/" if path in ("", ".") else f"git-swabbed/{path}/"
+
+
 # Level and GitHub's security-severity (a CVSS-like score that sets the
 # Critical/High/Medium/Low label) for each severity band.
 SARIF_SEVERITY = {
@@ -1806,15 +1813,28 @@ def current_advisories():
     return load_findings(set(), SCAN_FILE, baseline=True)
 
 
-def sarif_uri(lockfile):
-    return lockfile.replace(os.sep, "/")
+def sarif_uri(lockfile, root=None):
+    """The lockfile's path from the repo root (root, or the working directory),
+    with / separators; None when it is not inside the repo, as code scanning
+    needs a file in the repo to point at."""
+    if not lockfile:
+        return None
+    # realpath on both sides: git gives the root with symlinks resolved.
+    path = os.path.relpath(os.path.realpath(lockfile), os.path.realpath(root or os.getcwd()))
+    if path == "." or path.startswith(".."):
+        return None
+    return path.replace(os.sep, "/")
 
 
-def sarif_report(findings):
+def sarif_report(findings, root=None):
     """A SARIF 2.1.0 log with one rule per advisory and one result per
-    advisory and lockfile, located at the lockfile."""
+    advisory, package and lockfile, located at the lockfile (from the repo
+    root). Findings outside the repo are left out."""
     rules, results = {}, []
     for f in sorted(findings, key=lambda f: (f["lockfile"], f["package"], f["id"])):
+        where = sarif_uri(f["lockfile"], root)
+        if where is None:
+            continue
         band = severity_band(f)
         level, score = SARIF_SEVERITY[band]
         names = ", ".join([f["id"], *f["aliases"]])
@@ -1822,7 +1842,7 @@ def sarif_report(findings):
             text = f["summary"] or f["id"]
             rule = {
                 "id": f["id"],
-                "name": "VulnerableDependency",
+                "name": f["id"],
                 "shortDescription": {"text": text[:1000]},
                 "fullDescription": {"text": (f["details"] or text)[:1000]},
                 "helpUri": f["url"],
@@ -1838,7 +1858,6 @@ def sarif_report(findings):
         fixed = (f"Fixed in {', '.join(f['fixed_versions'])}." if f["fixed_versions"]
                  else "No fixed version is published yet.")
         what = "is known malware" if f["malicious"] else f"is affected by {names}"
-        where = sarif_uri(f["lockfile"])
         stable = hashlib.sha256(f"{f['id']}|{f['package']}|{where}".encode()).hexdigest()[:16]
         results.append({
             "ruleId": f["id"],
@@ -1859,7 +1878,7 @@ def sarif_report(findings):
             "tool": {"driver": {"name": "GitSwabbed",
                                 "informationUri": "https://github.com/Breakwell92/GitSwabbed",
                                 "rules": list(rules.values())}},
-            "automationDetails": {"id": SARIF_CATEGORY},
+            "automationDetails": {"id": sarif_category()},
             "results": results,
         }],
     }
@@ -1898,17 +1917,34 @@ def gh_api(*args, payload=None):
 def sarif_upload_problem(message):
     """A warning for a refused upload that says what to change."""
     lower = message.lower()
+    if "archived" in lower:
+        return f"The repo is archived, so no code scanning alerts were uploaded. GitHub said: {message}"
     if "advanced security" in lower or "code security" in lower or "not enabled" in lower:
         return ("Code scanning is not available for this repo, so no alerts were uploaded. "
                 "Private repos need GitHub Code Security (free on public repos). "
                 f"GitHub said: {message}")
-    if "resource not accessible" in lower or "403" in lower:
-        return ("The token cannot upload code scanning alerts. Give the job "
-                f"'security-events: write' under permissions. GitHub said: {message}")
+    if "resource not accessible" in lower or "403" in lower or "404" in lower:
+        return ("The token cannot upload code scanning alerts. With the workflow's own token, "
+                "give the job 'security-events: write' under permissions; a personal access "
+                "token passed as github-token needs the security_events scope (or, if "
+                "fine-grained, Code scanning alerts: read and write). "
+                f"GitHub said: {message}")
     return f"Could not upload code scanning alerts: {message}"
 
 
-def upload_sarif():
+def head_commit():
+    """The commit checked out, or "" if git cannot say. Read before main(),
+    which checks out a fix branch when it opens a fix pull request."""
+    result = git("rev-parse", "HEAD")
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def repo_root():
+    result = git("rev-parse", "--show-toplevel")
+    return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else None
+
+
+def upload_sarif(sha=None, root=None):
     """With upload-sarif, uploads every current advisory in the repo's
     lockfiles to code scanning, so they show as alerts in the Security tab
     and close once fixed. A refused or failed upload only warns: it must never
@@ -1916,9 +1952,11 @@ def upload_sarif():
     if env("UPLOAD_SARIF").lower() != "true":
         return
     try:
+        if sha is None:
+            sha = head_commit()
         reason = sarif_skip_reason()
         if reason:
-            print(f"::notice::{reason}")
+            print(f"::notice::{workflow_data(reason)}")
             return
         advisories = current_advisories()
         if advisories is None:
@@ -1928,13 +1966,11 @@ def upload_sarif():
         if csv("IMAGES"):
             print("::notice::Advisories in container images are not uploaded to code scanning: "
                   "an alert needs a file in the repo to point at.")
-        report = sarif_report(advisories)
+        report = sarif_report(advisories, root)
         path = f"{SCAN_FILE}.sarif"
         with open(path, "w") as f:
             json.dump(report, f)
         set_output("sarif-file", path)
-        head = git("rev-parse", "HEAD")
-        sha = head.stdout.strip() if head.returncode == 0 else ""
         if not sha or not env("GITHUB_REF"):
             print("::warning::Could not find the commit and ref to upload code scanning alerts for.")
             return
@@ -1943,7 +1979,7 @@ def upload_sarif():
                             payload={"commit_sha": sha, "ref": env("GITHUB_REF"),
                                      "sarif": sarif, "tool_name": "GitSwabbed"})
         if not ok:
-            print(f"::warning::{sarif_upload_problem(answer)}")
+            print(f"::warning::{workflow_data(sarif_upload_problem(answer))}")
             return
         upload_id = answer.get("id") if isinstance(answer, dict) else None
         status = "pending"
@@ -1952,8 +1988,9 @@ def upload_sarif():
             ok, state = gh_api(f"repos/{env('GITHUB_REPOSITORY')}/code-scanning/sarifs/{upload_id}")
             status = state.get("processing_status", "pending") if ok and isinstance(state, dict) else "pending"
             if status == "failed":
+                reason = "; ".join(str(e) for e in state.get("errors") or []) or "no reason given"
                 print(f"::warning::GitHub could not process the code scanning upload: "
-                      f"{'; '.join(state.get('errors') or []) or 'no reason given'}")
+                      f"{workflow_data(reason)}")
                 return
             if status == "complete":
                 break
@@ -1963,13 +2000,16 @@ def upload_sarif():
         done = "uploaded" if status == "complete" else "uploaded (GitHub is still processing it)"
         print(f"Code scanning: {count} advisor{'y' if count == 1 else 'ies'} {done}. {where}")
     except Exception as e:
-        print(f"::warning::Could not upload code scanning alerts: {e}")
+        print(f"::warning::Could not upload code scanning alerts: {workflow_data(e)}")
 
 
 def run():
-    """main(), then the code scanning upload, which never changes the result."""
+    """main(), then the code scanning upload, which never changes the result.
+    The commit and repo root are read first: a fix pull request leaves a fix
+    branch checked out, and its commit is not the one that was scanned."""
+    sha, root = (head_commit(), repo_root()) if env("UPLOAD_SARIF").lower() == "true" else ("", None)
     code = main()
-    upload_sarif()
+    upload_sarif(sha, root)
     return code
 
 

@@ -341,7 +341,10 @@ notifications, not instead of them:
   versions and a link to osv.dev. Alerts can be filtered, assigned and
   dismissed with a reason in GitHub's own screens, and show on pull requests.
 - The job needs `security-events: write` under `permissions` (see
-  `example-workflow.yml`; the installer adds it when you say yes).
+  `example-workflow.yml`; the installer adds it when you say yes). If
+  `github-token` is a personal access token instead, it needs the
+  `security_events` scope (fine-grained: Code scanning alerts, read and
+  write).
 - Code scanning is free on public repos. Private repos need GitHub Code
   Security. Without it, or without the permission, the run warns and carries
   on: notifications still go out and the job does not fail because of it.
@@ -349,6 +352,10 @@ notifications, not instead of them:
   a file in the repo to point at.
 - Only the repo the workflow runs in: the organisation-wide workflow, and
   pull requests from forks, skip the upload with a notice.
+- Each `scan-path` keeps its own set of alerts, so jobs that scan different
+  folders of one repo don't close each other's. Alerts point at the lockfile
+  from the repo root; with a fix pull request, they belong to the commit that
+  was scanned, not the fix.
 - The SARIF file is also given as the `sarif-file` output, for anyone who
   wants to upload it elsewhere.
 

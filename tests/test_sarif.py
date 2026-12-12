@@ -6,6 +6,7 @@ import gzip
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -88,7 +89,7 @@ class SarifTestCase(unittest.TestCase):
         git = mock.patch.object(self.cc, "git", lambda *a: subprocess.CompletedProcess(a, 0, head, ""))
         out = io.StringIO()
         with mock.patch.object(self.cc, "gh_api", gh_api), git, contextlib.redirect_stdout(out):
-            self.cc.upload_sarif()
+            self.cc.upload_sarif(head.strip())
         self.out = out.getvalue()
         return calls
 
@@ -146,6 +147,45 @@ class SarifReportTest(SarifTestCase):
         self.assertEqual(location["region"]["startLine"], 1)
         rule = {r["id"]: r for r in self.report()["runs"][0]["tool"]["driver"]["rules"]}[OLD]
         self.assertEqual(rule["helpUri"], f"https://osv.dev/vulnerability/{OLD}")
+
+    def test_two_packages_with_one_advisory_are_two_alerts(self):
+        with open(self.cc.SCAN_FILE) as f:
+            report = json.load(f)
+        twin = json.loads(json.dumps(report["results"][0]["packages"][0]))
+        twin["package"]["name"] = "right-pad"
+        report["results"][0]["packages"].append(twin)
+        with open(self.cc.SCAN_FILE, "w") as f:
+            json.dump(report, f)
+        olds = [r for r in self.report()["runs"][0]["results"]
+                if r["ruleId"] == OLD and "package-lock.json" in json.dumps(r["locations"])]
+        self.assertEqual(len(olds), 2)
+        self.assertNotEqual(olds[0]["partialFingerprints"], olds[1]["partialFingerprints"])
+
+    def test_rules_are_security_rules_named_by_advisory(self):
+        for rule in self.report()["runs"][0]["tool"]["driver"]["rules"]:
+            with self.subTest(rule["id"]):
+                self.assertIn("security", rule["properties"]["tags"])
+                self.assertEqual(rule["name"], rule["id"])
+
+    def test_category_follows_the_scan_path(self):
+        for path, category in [("", "git-swabbed/"), (".", "git-swabbed/"), ("./", "git-swabbed/"),
+                               ("services/api", "git-swabbed/services/api/"),
+                               ("./web/", "git-swabbed/web/")]:
+            with self.subTest(path=path):
+                os.environ["SCAN_PATH"] = path
+                self.assertEqual(self.report()["runs"][0]["automationDetails"]["id"], category)
+
+    def test_paths_are_from_the_repo_root_and_outside_ones_are_left_out(self):
+        root = os.path.dirname(self.tmpdir)  # the checkout is a folder inside the repo
+        uris = {r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+                for r in self.cc.sarif_report(self.cc.current_advisories(), root)["runs"][0]["results"]}
+        here = os.path.basename(self.tmpdir)
+        self.assertEqual(uris, {f"{here}/package-lock.json", f"{here}/app/composer.lock"})
+        inside = os.path.join(self.tmpdir, "app")  # repo root below the lockfiles
+        results = self.cc.sarif_report(self.cc.current_advisories(), inside)["runs"][0]["results"]
+        self.assertEqual({r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+                          for r in results}, {"composer.lock"})
+        self.assertIsNone(self.cc.sarif_uri("", None))
 
     def test_fingerprint_stays_when_the_version_changes(self):
         before = self.results()[(OLD, "package-lock.json")]["partialFingerprints"]
@@ -205,9 +245,25 @@ class UploadTest(SarifTestCase):
         self.assertIn("Code Security", self.out)
 
     def test_missing_permission_warns(self):
-        self.upload([(False, "HTTP 403: Resource not accessible by integration")])
-        self.assertIn("::warning::The token cannot upload code scanning alerts. Give the job "
-                      "'security-events: write'", self.out)
+        for message in ["HTTP 403: Resource not accessible by integration (HTTP 403)",
+                        "gh: Forbidden (HTTP 403)", "gh: Not Found (HTTP 404)"]:
+            with self.subTest(message):
+                self.upload([(False, message)])
+                self.assertIn("::warning::The token cannot upload code scanning alerts.", self.out)
+                self.assertIn("'security-events: write'", self.out)
+                self.assertIn("security_events scope", self.out)
+
+    def test_archived_repo_is_not_told_to_add_a_permission(self):
+        self.upload([(False, "HTTP 403: Repository is archived (HTTP 403)")])
+        self.assertIn("::warning::The repo is archived", self.out)
+        self.assertNotIn("security-events", self.out)
+
+    def test_multi_line_errors_stay_in_one_annotation(self):
+        self.upload([(False, "HTTP 502: Bad gateway\n::error::not a real error")])
+        warning = [line for line in self.out.splitlines() if line.startswith("::warning::")]
+        self.assertEqual(len(warning), 1)
+        self.assertIn("%0A::error::not a real error", warning[0])
+        self.assertNotIn("\n::error::", self.out)
 
     def test_other_failure_warns(self):
         self.upload([(False, "HTTP 502: Bad gateway")])
@@ -303,9 +359,30 @@ class RunTest(SarifTestCase):
         for code in (0, 1):
             with self.subTest(code=code):
                 with mock.patch.object(self.cc, "main", lambda: order.append("main") or code), \
-                        mock.patch.object(self.cc, "upload_sarif", lambda: order.append("upload")):
+                        mock.patch.object(self.cc, "upload_sarif",
+                                          lambda sha, root: order.append("upload")), \
+                        mock.patch.object(self.cc, "head_commit", lambda: "sha"), \
+                        mock.patch.object(self.cc, "repo_root", lambda: None):
                     self.assertEqual(self.cc.run(), code)
         self.assertEqual(order, ["main", "upload"] * 2)
+
+    def test_the_scanned_commit_is_read_before_main_checks_out_a_fix_branch(self):
+        head = ["scanned"]
+        uploaded = []
+        with mock.patch.object(self.cc, "head_commit", lambda: head[0]), \
+                mock.patch.object(self.cc, "repo_root", lambda: "/repo"), \
+                mock.patch.object(self.cc, "main", lambda: head.__setitem__(0, "fix-branch") or 0), \
+                mock.patch.object(self.cc, "upload_sarif", lambda sha, root: uploaded.append((sha, root))):
+            self.cc.run()
+        self.assertEqual(uploaded, [("scanned", "/repo")])
+
+    def test_head_commit_and_repo_root_come_from_git(self):
+        answers = {("rev-parse", "HEAD"): (0, "abc\n"), ("rev-parse", "--show-toplevel"): (0, "/r\n")}
+        fake = lambda *a: subprocess.CompletedProcess(a, *answers[a], "")
+        with mock.patch.object(self.cc, "git", fake):
+            self.assertEqual((self.cc.head_commit(), self.cc.repo_root()), ("abc", "/r"))
+        with mock.patch.object(self.cc, "git", lambda *a: subprocess.CompletedProcess(a, 128, "", "x")):
+            self.assertEqual((self.cc.head_commit(), self.cc.repo_root()), ("", None))
 
     def test_gh_api_targets_this_server_and_sends_the_payload_on_stdin(self):
         self.load(GITHUB_SERVER_URL="https://ghe.example.com")
@@ -331,11 +408,47 @@ class RunTest(SarifTestCase):
             self.assertEqual(self.cc.gh_api("x"), (False, "HTTP 403: nope"))
 
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def input_defaults():
+    """Each input in action.yml and its default, as written."""
+    with open(os.path.join(ROOT, "action.yml")) as f:
+        inputs = f.read().split("\ninputs:\n", 1)[1].split("\noutputs:\n", 1)[0]
+    defaults = {}
+    for block in re.split(r"\n(?=  [a-z0-9-]+:\n)", "\n" + inputs):
+        name = re.match(r"\n?  ([a-z0-9-]+):\n", block)
+        if name:
+            default = re.search(r"^    default: (.*)$", block, re.M)
+            defaults[name.group(1)] = default.group(1) if default else None
+    return defaults
+
+
 class SettingTest(unittest.TestCase):
     def test_upload_sarif_can_come_from_the_config_file(self):
         cc = load_git_swabbed(self)
         self.assertIn("upload-sarif", cc.FILE_SETTINGS)
         self.assertNotIn("upload-sarif", cc.INPUT_ONLY)
+
+    def test_the_config_file_turns_it_on_when_the_input_is_left_out(self):
+        # The action passes an input left out as its default, which then
+        # beats the file unless it is empty.
+        load_git_swabbed(self)  # for self.tmpdir
+        path = os.path.join(self.tmpdir, "c.json")
+        with open(path, "w") as f:
+            json.dump({"upload-sarif": True}, f)
+        cc = load_git_swabbed(self, {"UPLOAD_SARIF": input_defaults()["upload-sarif"].strip('"'),
+                                     "CONFIG_FILE": path})
+        self.assertEqual(cc.env("UPLOAD_SARIF"), "true")
+
+    def test_settings_the_file_can_give_default_to_empty_inputs(self):
+        cc = load_git_swabbed(self)
+        defaults = input_defaults()
+        found = [name for name in cc.FILE_SETTINGS if name in defaults]
+        self.assertGreater(len(found), 20)
+        for name in found:
+            with self.subTest(name):
+                self.assertEqual(defaults[name], '""')
 
     def test_action_passes_the_input_and_gives_the_output(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -343,6 +456,8 @@ class SettingTest(unittest.TestCase):
             action = f.read()
         self.assertIn("  upload-sarif:\n", action)
         self.assertIn("        UPLOAD_SARIF: ${{ inputs.upload-sarif }}\n", action)
+        watch = action.split("id: watch\n", 1)[1].split("\n    - name:", 1)[0]
+        self.assertIn("        GH_ENTERPRISE_TOKEN: ${{ inputs.github-token }}\n", watch)
         self.assertIn("value: ${{ steps.watch.outputs.sarif-file }}", action)
         with open(os.path.join(root, "git_swabbed.py")) as f:
             self.assertIn("sys.exit(run())", f.read())

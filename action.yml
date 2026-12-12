@@ -77,8 +77,9 @@ inputs:
       needs "security-events: write" permission, and private repos need
       GitHub Code Security (free on public repos); without them the run warns
       and carries on. Container image advisories are not uploaded. Only for
-      the repo the workflow runs in.
-    default: "false"
+      the repo the workflow runs in. Runs with different scan-path values
+      keep separate sets of alerts.
+    default: ""
   osv-scanner-version:
     description: >-
       osv-scanner release tag to use (for example v2.7.1), or "latest". The
@@ -483,6 +484,9 @@ runs:
         AI_FIX: ${{ inputs.ai-fix }}
         AI_FIX_ALLOWED_TOOLS: ${{ inputs.ai-fix-allowed-tools }}
         GH_TOKEN: ${{ inputs.github-token }}
+        # gh reads GH_TOKEN only for github.com; GitHub Enterprise Server
+        # needs this one.
+        GH_ENTERPRISE_TOKEN: ${{ inputs.github-token }}
         OSV_SCANNER: ${{ runner.temp }}/osv-scanner
         SCAN_PATH: ${{ inputs.scan-path }}
         NOTIFY: ${{ inputs.notify }}
