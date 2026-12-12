@@ -264,7 +264,11 @@ changed.
   pinned to version 2.1.346.
 - The AI triage, the AI fix and the `agent-prompt` prompt cover at most the
   30 most urgent findings, so a large first run stays within a model's
-  limits. The workflow run summary, email, webhook and Google Sheets get
+  limits. The triage is asked for under 300 words, grouped by package with
+  the most urgent first, and names any packages it left out. If a provider
+  reports that its reply stopped early (the length limit, a content filter,
+  a refusal), the triage is marked as cut short or incomplete; an empty reply
+  falls back to the plain list. The workflow run summary, email, webhook and Google Sheets get
   every finding; Slack, Jira and GitHub issue messages are cut to fit each
   service's size limit and link to the run for the rest.
 - The Google Sheets log has a "New dependency" column at the end (column O).
