@@ -19,7 +19,7 @@ EXPECTED_INPUT_ONLY = {
     "ai-api-key", "claude-code-oauth-token", "github-token", "slack-webhook-url",
     "webhook-url", "webhook-auth-header", "jira-api-token", "smtp-password",
     "google-service-account-json", "ai-base-url", "jira-base-url", "smtp-host",
-    "repository", "scan-path", "osv-scanner-version", "config-file",
+    "repository", "scan-path", "osv-scanner-version", "config-file", "smtp-tls",
 }
 
 

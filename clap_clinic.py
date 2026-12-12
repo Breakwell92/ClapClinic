@@ -41,6 +41,8 @@ INPUT_ONLY = {
     "webhook-url", "webhook-auth-header", "jira-api-token", "smtp-password",
     "google-service-account-json", "ai-base-url", "jira-base-url", "smtp-host",
     "repository", "scan-path", "osv-scanner-version", "config-file",
+    # Decides whether the SMTP password crosses the network in the clear.
+    "smtp-tls",
 }
 FILE_SETTINGS = {
     "lookback-days", "images", "fail-on-findings", "exploit-signals", "ai-provider", "ai-model",
@@ -137,6 +139,21 @@ def baseline_setting():
 
 
 BASELINE = baseline_setting()
+
+
+def smtp_tls_setting():
+    """auto: TLS on port 465, otherwise STARTTLS when the server offers it.
+    none: never use TLS, on any port."""
+    value = env("SMTP_TLS", "auto").strip().lower()
+    if value in ("auto", "none"):
+        return value
+    CONFIG_ERRORS.append(f"smtp-tls must be 'auto' or 'none', not '{value}'; using 'auto'")
+    return "auto"
+
+
+# Read at start-up, like the other settings, so a bad value is reported with
+# the other configuration errors.
+SMTP_TLS = smtp_tls_setting()
 # WATCH_REPOSITORY differs from GITHUB_REPOSITORY when one central workflow
 # scans other repos in the organisation.
 REPO = env("WATCH_REPOSITORY") or env("GITHUB_REPOSITORY", "this repo")
@@ -776,12 +793,32 @@ def notify_email(title, body, ctx):
     msg["To"] = env("EMAIL_TO")
     msg.set_content(body)
     host, port = env("SMTP_HOST"), int(env("SMTP_PORT", "587"))
-    if port == 465:
+    tls = SMTP_TLS
+    if tls == "none" and port == 465:
+        # Printed before connecting: smtplib.SMTP waits for a greeting that
+        # an implicit-TLS port never sends, so it times out in the constructor.
+        print("::warning::smtp-tls is none but smtp-port is 465, which usually "
+              "expects TLS from the start; the connection may hang until it times out")
+    if tls == "auto" and port == 465:
         server = smtplib.SMTP_SSL(host, port, timeout=60)
     else:
         server = smtplib.SMTP(host, port, timeout=60)
-        server.starttls()
     with server:
+        if tls == "auto" and port != 465:
+            # Falls back to HELO for an old relay that does not know EHLO;
+            # has_extn() is then false.
+            server.ehlo_or_helo_if_needed()
+            if server.has_extn("starttls"):
+                server.starttls()
+            elif env("SMTP_USERNAME"):
+                # A server, or someone in the way, that does not offer
+                # STARTTLS does not get the password unless asked. (The
+                # certificate is not verified, so this does not stop a
+                # server that offers STARTTLS with a certificate of its own.)
+                raise RuntimeError(
+                    f"{host}:{port} does not offer STARTTLS, so the SMTP password "
+                    "was not sent; set smtp-tls to none to log in without TLS"
+                )
         if env("SMTP_USERNAME"):
             server.login(env("SMTP_USERNAME"), env("SMTP_PASSWORD"))
         server.send_message(msg)

@@ -108,11 +108,12 @@ Credentials go in GitHub secrets and are passed to the action as inputs.
 Most other settings can either be an input or live in
 `.github/clap-clinic.json` in the repo; a non-empty input always wins. The
 file refuses credentials and the addresses credentials are sent to, so nobody
-who can edit it can redirect a token. It also refuses `scan-path`,
-`osv-scanner-version`, `repository` and `config-file`, which the action needs
-before it reads the file: pass those as inputs. A refused or unknown setting,
-or a file that is not valid JSON, is reported as an error and fails the job,
-which also stops the cache saving (see
+who can edit it can redirect a token. For the same reason it refuses
+`smtp-tls`, which decides whether the SMTP password is encrypted. It also
+refuses `scan-path`, `osv-scanner-version`, `repository` and `config-file`,
+which the action needs before it reads the file: pass those as inputs. A
+refused or unknown setting, or a file that is not valid JSON, is reported as an
+error and fails the job, which also stops the cache saving (see
 [Which advisories are reported](#which-advisories-are-reported)).
 
 | Group | Settings |
@@ -123,7 +124,7 @@ which also stops the cache saving (see
 | Notifications | `notify`, `agent-prompt` |
 | Slack | `slack-webhook-url`, `slack-mention` |
 | Jira | `jira-base-url`, `jira-email`, `jira-api-token`, `jira-project-key`, `jira-issue-type`, `jira-assignee-account-id`, `jira-labels` |
-| Email | `smtp-host`, `smtp-port`, `smtp-username`, `smtp-password`, `email-from`, `email-to` |
+| Email | `smtp-host`, `smtp-port`, `smtp-tls`, `smtp-username`, `smtp-password`, `email-from`, `email-to` |
 | GitHub issue | `issue-assignees`, `issue-labels`, `issue-mention` |
 | Webhook | `webhook-url`, `webhook-auth-header` |
 | Google Sheets | `google-sheets-id`, `google-sheets-tab`, `google-service-account-json` |
@@ -237,6 +238,13 @@ changed.
   sent to the AI provider.
 - With a Claude subscription token, Claude Code also loads hooks and MCP
   servers configured in the scanned repo.
+- Email uses TLS on port 465 and STARTTLS on other ports when the server
+  offers it, so a plain internal relay (for example port 25) works; the
+  advisory list then crosses the network unencrypted. If the server does not
+  offer STARTTLS and `smtp-username` is set, the email fails rather than send
+  the password unencrypted, unless `smtp-tls` is `none`, which turns TLS off
+  on every port. The server's certificate is not verified, so TLS protects
+  against someone listening, not against someone impersonating the server.
 - Brand-new advisories often have no EPSS score for a day or so.
 - osv-scanner is pinned to v2.7.1 (`osv-scanner-version`), and the download is
   checked against the release's published SHA-256 checksums. Claude Code is
