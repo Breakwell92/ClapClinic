@@ -16,6 +16,7 @@ Called from git_swabbed.run() with the git_swabbed module, so the settings
 are read exactly as a real run reads them.
 """
 import json
+import os
 import re
 import subprocess
 import urllib.error
@@ -42,6 +43,11 @@ WRITES = {
                       "code-scanning/sarifs"),
 }
 TIMEOUT = 30
+REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def gs_env(name):
+    return (os.environ.get(name) or "").strip()
 
 
 class Report:
@@ -57,8 +63,12 @@ class Report:
         text = str(text)
         for name in SECRETS:
             value = self.gs.env(self.var(name))
-            if len(value) >= 4:
-                text = text.replace(value, "***")
+            if len(value) < 4:
+                continue
+            # Also the escaped forms an exception's repr gives, as when a
+            # header value holds a newline.
+            for form in {value, repr(value)[1:-1], repr(value.encode())[2:-1]}:
+                text = text.replace(form, "***")
         return text
 
     @staticmethod
@@ -94,6 +104,10 @@ def check_channels(gs, report):
     settings are all present)."""
     wanted = [c.lower() for c in gs.csv("NOTIFY", "auto")]
     auto = not wanted or wanted == ["auto"]
+    if "email" in wanted or auto:
+        if gs.env("SMTP_USERNAME") and not gs.env("SMTP_PASSWORD"):
+            report.add("email", "smtp-password", FAIL,
+                       "smtp-username is set but the password is not. " + fix(gs, "SMTP_PASSWORD"))
     used = []
     for name, (required, _) in gs.CHANNELS.items():
         missing = [v for v in required if not gs.env(v)]
@@ -119,6 +133,10 @@ def check_channels(gs, report):
                     report.add(name, gs.input_name(var), FAIL, "missing. " + fix(gs, var))
         else:
             report.add(name, "channel", NOT_NEEDED, "not in notify")
+    if "auto" in wanted and len(wanted) > 1:
+        # A real run reads that as a channel named auto, and fails.
+        report.add("notify", "auto", FAIL, "auto can't be combined with channel names; "
+                   "use auto on its own, or list the channels")
     for name in wanted:
         if name != "auto" and name not in gs.CHANNELS:
             report.add("notify", name, FAIL,
@@ -187,7 +205,8 @@ def check_fixes(gs, report, writes):
         report.add("GitHub", "github-token", NOT_NEEDED,
                    "nothing is written to GitHub (no issues, fix PRs or Security tab)")
     elif not gs.env("GH_TOKEN"):
-        report.add("GitHub", "github-token", FAIL, "missing. " + fix(gs, "GH_TOKEN"))
+        if not any(r[1] == "github-token" and r[2] == FAIL for r in report.rows):
+            report.add("GitHub", "github-token", FAIL, "missing. " + fix(gs, "GH_TOKEN"))
     else:
         report.add("GitHub", "github-token", PASS, "set")
 
@@ -205,12 +224,17 @@ def http_get(url, headers=None):
 
 
 def gh_api(path, method="GET", payload=None):
-    """Runs gh api and returns (HTTP status or None, output)."""
-    args = ["gh", "api", "-X", method, path]
+    """Runs gh api against this server (GitHub Enterprise too) and returns
+    (HTTP status or None, output)."""
+    host = urllib.parse.urlparse(gs_env("GITHUB_SERVER_URL") or "https://github.com").hostname
+    args = ["gh", "api", "--hostname", host or "github.com", "-X", method, path]
     if payload is not None:
         args += ["--input", "-"]
-    result = subprocess.run(args, input=json.dumps(payload) if payload is not None else None,
-                            capture_output=True, text=True)
+    try:
+        result = subprocess.run(args, input=json.dumps(payload) if payload is not None else None,
+                                capture_output=True, text=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None, f"gh api timed out after {TIMEOUT}s"
     if result.returncode == 0:
         return 200, result.stdout
     match = re.search(r"HTTP (\d{3})", result.stderr)
@@ -281,34 +305,48 @@ def live_sheets(gs):
                             "?fields=properties.title", {"Authorization": f"Bearer {token}"})
     if status == 404:
         return FAIL, "the sheet was not found; check google-sheets-id"
-    return http_result(status, body, "signed in and can read the sheet",
+    return http_result(status, body, "signed in and can read the sheet (writing to it "
+                       "isn't tested, so share it with the service account as an editor)",
                        "share the sheet with the service account's email as an editor")
 
 
 def live_ai(gs, provider):
     key, model = gs.env("AI_API_KEY"), gs.env("AI_MODEL")
     base = gs.env("AI_BASE_URL").rstrip("/")
-    if provider == "claude-code" and not key:
-        return UNCHECKED, "a claude-code-oauth-token can only be tested by running Claude Code"
-    if provider in ("anthropic", "claude-code"):
-        path = f"/v1/models/{urllib.parse.quote(model)}" if model else "/v1/models"
-        status, body = http_get(f"{base or 'https://api.anthropic.com'}{path}",
+    if provider == "claude-code":
+        if gs.env("CLAUDE_CODE_OAUTH_TOKEN"):
+            # A real run uses the subscription token when both are set.
+            return UNCHECKED, "a claude-code-oauth-token can only be tested by running Claude Code"
+        # Claude Code takes aliases such as sonnet, and ignores ai-base-url,
+        # so only the key is tested.
+        status, body = http_get("https://api.anthropic.com/v1/models",
+                                {"x-api-key": key, "anthropic-version": "2023-06-01"})
+        return http_result(status, body, "the Anthropic key works", "Anthropic refused the key")
+    if provider == "anthropic":
+        status, body = http_get(f"{base or 'https://api.anthropic.com'}/v1/models/"
+                                f"{urllib.parse.quote(model)}",
                                 {"x-api-key": key, "anthropic-version": "2023-06-01"})
     elif provider == "openai":
         status, body = http_get(f"{base or 'https://api.openai.com/v1'}/models",
                                 {"Authorization": f"Bearer {key}"})
+        if status == 404 and base:
+            return UNCHECKED, (f"{base} has no /models list, as with many OpenAI-compatible "
+                               "services, so the key couldn't be tested")
+        return http_result(status, body, "the key works", "the provider refused the key")
     else:
         status, body = http_get(f"{base or 'https://generativelanguage.googleapis.com/v1beta'}"
                                 f"/models/{urllib.parse.quote(model)}", {"x-goog-api-key": key})
-    if status == 404 and model:
+    if status == 404:
         return FAIL, f"the key works, but model {model} was not found"
-    return http_result(status, body, "the key works" + (f" and {model} exists" if model and
-                                                        provider != "openai" else ""),
+    return http_result(status, body, f"the key works and {model} exists",
                        "the provider refused the key")
 
 
 def live_github(gs, report, writes):
     repo = gs.REPO
+    if not REPO_NAME.match(repo):
+        report.add("GitHub", "repository", FAIL, f"must be owner/name, not {repo!r}")
+        return
     status, out = gh_api(f"repos/{repo}")
     if status != 200:
         report.add("GitHub", f"read {repo}", FAIL,
@@ -322,8 +360,13 @@ def live_github(gs, report, writes):
         if status in (400, 422):
             report.add("GitHub", f"write {write}", PASS, "the token may (tested with an empty request)")
         elif status in (403, 404):
+            hint = {
+                "pull requests": "; with the workflow's own token, also turn on 'Allow GitHub "
+                                 "Actions to create and approve pull requests'",
+                "code scanning": "; a private repo also needs GitHub Code Security",
+            }.get(write, "")
             report.add("GitHub", f"write {write}", FAIL,
-                       f"the token may not ({out[-160:]}). Give it {permission}")
+                       f"the token may not ({out[-160:]}). Give it {permission}{hint}")
         else:
             report.add("GitHub", f"write {write}", UNCHECKED, f"no clear answer: {out[-160:]}")
     if "pull requests" in writes:
@@ -339,6 +382,11 @@ def live_github(gs, report, writes):
                        "approve pull requests'")
         elif allowed:
             report.add("GitHub", "Actions may open pull requests", PASS, "on")
+        else:
+            report.add("GitHub", "Actions may open pull requests", UNCHECKED,
+                       "the repo's Actions settings can't be read with this token (it needs "
+                       "admin). With the workflow's own token, check 'Allow GitHub Actions to "
+                       "create and approve pull requests' is on")
 
 
 LIVE_CHANNELS = {"slack": live_slack, "webhook": live_webhook, "jira": live_jira,
@@ -350,12 +398,14 @@ LIVE_CHANNELS = {"slack": live_slack, "webhook": live_webhook, "jira": live_jira
 def write_report(gs, report, mode):
     failed = report.failed()
     for area, item, status, detail in report.rows:
-        print(f"{status.upper():12} {area}: {item}" + (f": {detail}" if detail else ""))
+        line = f"{area}: {item}" + (f": {detail}" if detail else "")
+        # workflow_data keeps a server's text from starting a workflow command.
+        print(f"{status.upper():12} {gs.workflow_data(line)}")
     for area, item, _, detail in failed:
         print(f"::error::Setup check: {area} {item}: {gs.workflow_data(detail)}")
     summary = gs.env("GITHUB_STEP_SUMMARY")
     if summary:
-        cell = lambda text: str(text).replace("|", "\\|").replace("\n", " ")
+        cell = lambda text: re.sub(r"[\r\n]+", " ", str(text)).replace("|", "\\|")
         with open(summary, "a", encoding="utf-8") as f:
             title = "live " if mode == "live" else ""
             verdict = f"{len(failed)} problem(s) to fix" if failed else "everything needed is in place"

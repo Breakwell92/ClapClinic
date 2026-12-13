@@ -158,8 +158,8 @@ gh workflow run git-swabbed.yml -f check-setup=true
 ```
 
 It reads the settings exactly as a real run does and lists, in the job
-summary, each one the chosen setup needs. Each is marked present, missing or
-not needed, and each missing one says what to add and where, for example
+summary, each one the chosen setup needs. Each is marked pass, fail, not
+needed or not checked, and each failure says what to add and where, for example
 "Add the secret SWAB_JIRA_API_TOKEN and pass it as jira-api-token". Config
 file errors are listed too. With `notify: auto`, a channel with only some of
 its settings is flagged, since a real run would skip it without a word. The
@@ -171,8 +171,8 @@ job fails if anything needed is missing.
 |---|---|
 | Jira | signs in (`/myself`) and finds the project |
 | Email | connects and logs in, then quits with nothing sent |
-| Google Sheets | reads the sheet's title |
-| AI | asks the provider about the model (a Claude subscription token can't be tested this way) |
+| Google Sheets | reads the sheet's title (writing isn't tested, so share the sheet with the service account as an editor) |
+| AI | asks the provider about the model; for claude-code with an API key, only the key; an OpenAI-compatible service with no model list, and a Claude subscription token, can't be tested this way |
 | GitHub token | reads the repo, then for each write the setup needs (issues, fix pull requests, the Security tab) sends an empty request, which GitHub refuses as incomplete when the token may write and as forbidden when it may not, so nothing is created. It also reads whether Actions may open pull requests, where it can. |
 | Slack, webhook | URL format only: they have no test call, and nothing is sent |
 

@@ -58,9 +58,6 @@ class OrgWorkflowTest(unittest.TestCase):
         self.assertIn("workflow template", header)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SetupCheckTest(unittest.TestCase):
     def test_both_examples_offer_the_setup_check_when_run_by_hand(self):
@@ -76,3 +73,7 @@ class SetupCheckTest(unittest.TestCase):
                 self.assertEqual(dispatch["inputs"]["check-setup"]["default"], "false")
                 # On a schedule inputs is empty, so the || keeps it a real scan.
                 self.assertIn("check-setup: ${{ inputs.check-setup || 'false' }}", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -22,7 +22,7 @@ JIRA = {"NOTIFY": "jira", "JIRA_BASE_URL": "https://acme.atlassian.net", "JIRA_E
 
 
 class SetupCheckTestCase(unittest.TestCase):
-    def run_check(self, env, mode="true", http=None, gh=None, smtp=None):
+    def run_check(self, env, mode="true", http=None, gh=None, smtp=None, gs_attrs=None):
         """Runs the check; returns (exit code, rows by (area, item), stdout, summary)."""
         env = {"WATCH_REPOSITORY": "acme/app", **env}
         gs = load_git_swabbed(self, env)
@@ -32,6 +32,8 @@ class SetupCheckTestCase(unittest.TestCase):
                    mock.patch.object(sc, "gh_api", gh or self.no_call("gh"))]
         if smtp:
             patches.append(mock.patch.object(gs, "smtp_open", smtp))
+        for name, value in (gs_attrs or {}).items():
+            patches.append(mock.patch.object(gs, name, value))
         out = io.StringIO()
         with contextlib.ExitStack() as stack:
             for p in patches:
@@ -335,6 +337,169 @@ class NoSideEffectsTest(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertRegex(step, r"\n      if: steps\.mode\.outputs\.check == ''( &&|\n)")
         self.assertIn("CHECK_SETUP: ${{ steps.mode.outputs.check }}\n", by_name["Triage with AI and notify"])
+
+
+class ReviewFixesTest(SetupCheckTestCase):
+    JIRA_OK = {"/myself": (200, "{}"), "/project/SEC": (200, "{}")}
+
+    def test_auto_mixed_with_channels_fails_as_a_real_run_does(self):
+        code, rows, _, _ = self.run_check({"NOTIFY": "auto,slack", "SLACK_WEBHOOK_URL": "x"})
+        self.assertEqual(code, 1)
+        self.assertIn("auto can't be combined", rows[("notify", "auto")][1])
+
+    def test_smtp_username_without_password(self):
+        env = {"NOTIFY": "email", "SMTP_HOST": "h", "EMAIL_TO": "a@b.test", "SMTP_USERNAME": "me"}
+        code, rows, _, _ = self.run_check(env)
+        self.assertEqual((code, self.status("email", "smtp-password")), (1, "fail"))
+        code, rows, _, _ = self.run_check({**env, "SMTP_PASSWORD": SECRET})
+        self.assertEqual(code, 0)
+
+    def test_a_missing_token_is_one_problem_not_two(self):
+        code, rows, _, summary = self.run_check({**JIRA, "NOTIFY": "jira,github-issue"})
+        self.assertEqual(code, 1)
+        self.assertEqual(sum(1 for (a, i), (st, _) in rows.items() if i == "github-token" and st == "fail"), 1)
+        self.assertIn("1 problem(s) to fix", summary)
+
+    def test_a_secret_escaped_in_an_exception_is_still_scrubbed(self):
+        key = "sk-abc\ndef-0123456789"
+        env = {**JIRA, "AI_PROVIDER": "openai", "AI_MODEL": "m", "AI_API_KEY": key}
+
+        def get(url, headers=None):
+            if url.endswith("/models"):
+                raise ValueError(f"Invalid header value {('Bearer ' + key).encode()!r}")
+            return 200, "{}"
+        code, rows, out, summary = self.run_check(env, "live", http=get)
+        self.assertNotIn("abc", out + summary)
+        self.assertIn("***", rows[("AI", "live check")][1])
+
+    def test_server_text_cannot_start_a_workflow_command(self):
+        body = "oops\n::error title=Injected::x\n::stop-commands::tok|en"
+        code, rows, out, summary = self.run_check(JIRA, "live", http=responses({"/myself": (500, body)}))
+        self.assertFalse([line for line in out.splitlines()
+                          if line.startswith("::") and not line.startswith("::error::Setup check")], out)
+        self.assertNotIn("::stop-commands::", out.replace("%0A::stop", ""))
+        row = [line for line in summary.splitlines() if "| jira | live check |" in line][0]
+        self.assertIn("tok\\|en", row)
+        self.assertEqual(row.count(" | "), 3)
+
+    def test_claude_code_tests_only_the_key_and_prefers_the_oauth_token(self):
+        seen = []
+
+        def get(url, headers=None):
+            seen.append(url)
+            return (200, "{}") if "anthropic" in url else (200, "{}")
+        env = {**JIRA, "AI_PROVIDER": "claude-code", "AI_MODEL": "sonnet", "AI_API_KEY": SECRET,
+               "AI_BASE_URL": "https://ignored.test"}
+        code, rows, _, _ = self.run_check(env, "live", http=get)
+        self.assertEqual((code, self.status("AI", "live check")), (0, "pass"))
+        self.assertIn("https://api.anthropic.com/v1/models", seen)
+        self.assertFalse([u for u in seen if "ignored" in u or "sonnet" in u])
+        code, rows, _, _ = self.run_check({**env, "CLAUDE_CODE_OAUTH_TOKEN": SECRET}, "live",
+                                          http=responses(self.JIRA_OK))
+        self.assertEqual(self.status("AI", "live check"), "not checked")
+
+    def test_openai_and_gemini_live(self):
+        base = {**JIRA, "AI_MODEL": "m", "AI_API_KEY": SECRET}
+        for env, table, status, words in (
+            ({"AI_PROVIDER": "openai"}, {"api.openai.com/v1/models": (200, "{}")}, "pass", "the key works"),
+            ({"AI_PROVIDER": "openai"}, {"api.openai.com/v1/models": (401, "")}, "fail", "refused the key"),
+            ({"AI_PROVIDER": "openai", "AI_BASE_URL": "https://proxy.test/v1"},
+             {"proxy.test/v1/models": (404, "")}, "not checked", "has no /models list"),
+            ({"AI_PROVIDER": "gemini"}, {"/v1beta/models/m": (200, "{}")}, "pass", "m exists"),
+            ({"AI_PROVIDER": "gemini"}, {"/v1beta/models/m": (404, "")}, "fail", "model m was not found"),
+        ):
+            with self.subTest(env=env, status=status):
+                code, rows, _, _ = self.run_check({**base, **env}, "live",
+                                                  http=responses({**self.JIRA_OK, **table}))
+                self.assertEqual(self.status("AI", "live check"), status)
+                self.assertIn(words, rows[("AI", "live check")][1])
+
+    def test_google_sheets_live(self):
+        env = {"NOTIFY": "google-sheets", "GOOGLE_SHEETS_ID": "abc", "GOOGLE_SERVICE_ACCOUNT_JSON": SECRET}
+        for answer, status, words in (((200, "{}"), "pass", "can read the sheet"),
+                                      ((404, ""), "fail", "check google-sheets-id"),
+                                      ((403, ""), "fail", "share the sheet")):
+            with self.subTest(words=words):
+                code, rows, _, _ = self.run_check(
+                    env, "live", http=responses({"/abc": answer}),
+                    gs_attrs={"google_access_token": mock.Mock(return_value="tok")})
+                self.assertEqual(self.status("google-sheets", "live check"), status)
+                self.assertIn(words, rows[("google-sheets", "live check")][1])
+
+    def test_write_probe_answers(self):
+        env = {**JIRA, "GH_TOKEN": SECRET, "UPLOAD_SARIF": "true"}
+        for answer, status in (((400, "HTTP 400"), "pass"), ((422, "HTTP 422"), "pass"),
+                               ((404, "HTTP 404"), "fail"), ((403, "HTTP 403"), "fail"),
+                               ((500, "HTTP 500"), "not checked"), ((None, "timed out"), "not checked")):
+            with self.subTest(answer=answer):
+                table = {("GET", "repos/acme/app"): (200, "{}"),
+                         ("POST", "repos/acme/app/code-scanning/sarifs"): answer}
+                self.run_check(env, "live", http=responses(self.JIRA_OK), gh=gh_answers(table))
+                self.assertEqual(self.status("GitHub", "write code scanning"), status)
+        self.assertIn("Code Security", self.rows[("GitHub", "write code scanning")][1]
+                      if self.status("GitHub", "write code scanning") == "fail" else "Code Security")
+
+    def test_unreadable_pr_setting_is_said(self):
+        env = {**JIRA, "GH_TOKEN": SECRET, "CREATE_PR": "true"}
+        table = {("GET", "repos/acme/app"): (200, "{}"),
+                 ("POST", "repos/acme/app/git/refs"): (422, ""), ("POST", "repos/acme/app/pulls"): (422, ""),
+                 ("GET", "repos/acme/app/actions/permissions/workflow"): (403, "HTTP 403")}
+        code, rows, _, _ = self.run_check(env, "live", http=responses(self.JIRA_OK), gh=gh_answers(table))
+        self.assertEqual(code, 0)
+        self.assertIn("can't be read", rows[("GitHub", "Actions may open pull requests")][1])
+
+    def test_a_bad_repository_is_not_sent_to_gh(self):
+        code, rows, _, _ = self.run_check({**JIRA, "GH_TOKEN": SECRET, "CREATE_PR": "true",
+                                           "WATCH_REPOSITORY": "acme/app/../x"}, "live",
+                                          http=responses(self.JIRA_OK))
+        self.assertEqual(code, 1)
+        self.assertIn("must be owner/name", rows[("GitHub", "repository")][1])
+
+
+class HelpersTest(unittest.TestCase):
+    def test_gh_api_uses_the_server_host_a_timeout_and_reads_the_status(self):
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append((args, kwargs))
+            return mock.Mock(returncode=1, stdout="", stderr="gh: Not Found (HTTP 404)")
+        with mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": "https://ghes.acme.test"}), \
+                mock.patch.object(sc.subprocess, "run", run):
+            self.assertEqual(sc.gh_api("repos/a/b", "POST", {})[0], 404)
+        args, kwargs = calls[0]
+        self.assertEqual(args[:4], ["gh", "api", "--hostname", "ghes.acme.test"])
+        self.assertEqual(kwargs["timeout"], sc.TIMEOUT)
+        self.assertEqual(kwargs["input"], "{}")
+        with mock.patch.object(sc.subprocess, "run",
+                               side_effect=sc.subprocess.TimeoutExpired("gh", 30)):
+            self.assertEqual(sc.gh_api("repos/a/b")[0], None)
+
+    def test_http_get_has_a_timeout(self):
+        with mock.patch.object(sc.urllib.request, "urlopen", side_effect=OSError("x")) as urlopen:
+            with self.assertRaises(OSError):
+                sc.http_get("https://example.test")
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], sc.TIMEOUT)
+
+    def test_the_mode_step_accepts_only_false_true_and_live(self):
+        import subprocess
+        import tempfile
+        with open(os.path.join(REPO_ROOT, "action.yml")) as f:
+            text = f.read()
+        step = text.split("    - name: Check the check-setup input\n", 1)[1].split("\n\n", 1)[0]
+        script = "\n".join(line[8:] for line in step.split("      run: |\n", 1)[1].splitlines())
+        for value, code, output in (("", 0, "check="), ("false", 0, "check="), ("FALSE", 0, "check="),
+                                    ("true", 0, "check=true"), ("Live", 0, "check=live"),
+                                    ("yes", 1, None), (" true", 1, None)):
+            with self.subTest(value=value):
+                with tempfile.NamedTemporaryFile("r") as out:
+                    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                            env={"PATH": os.environ["PATH"], "CHECK_SETUP": value,
+                                                 "GITHUB_OUTPUT": out.name})
+                    self.assertEqual(result.returncode, code)
+                    if output is not None:
+                        self.assertEqual(out.read().strip(), output)
+                    else:
+                        self.assertIn("check-setup must be false, true or live", result.stdout)
 
 
 if __name__ == "__main__":
