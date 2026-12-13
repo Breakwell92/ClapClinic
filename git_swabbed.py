@@ -1196,7 +1196,7 @@ def issue_body(ctx, limit):
     return fit(body, limit)
 
 
-def slack_overview(findings, triage, pr_url, prompt_text, prompt_fits=True):
+def slack_overview(findings, triage, pr_url, prompt_text, prompt_fits=True, tickets=()):
     """A short Slack message: counts by severity, then the AI triage if there
     is one, or else one line per affected package, most urgent first. The
     full list goes to the run summary and the other channels instead. The fix
@@ -1205,6 +1205,8 @@ def slack_overview(findings, triage, pr_url, prompt_text, prompt_fits=True):
     parts = [tally] if tally else []
     if pr_url:
         parts.append(f"Fix pull request: {pr_url}")
+    if tickets:
+        parts.append(ticket_lines(tickets))
     if triage:
         parts.append(triage.strip())
     else:
@@ -1261,9 +1263,10 @@ def notify_slack(title, body, ctx):
     mention = env("SLACK_MENTION")
     prefix = f"{mention} " if mention else ""
     args = (ctx.get("findings") or [], ctx.get("triage"), ctx.get("pr_url"), ctx.get("agent_prompt"))
-    summary = slack_overview(*args)
+    tickets = ctx.get("tickets") or []
+    summary = slack_overview(*args, tickets=tickets)
     if len(f"{prefix}*{title}*\n\n{summary}") > limit:
-        summary = slack_overview(*args, prompt_fits=False)
+        summary = slack_overview(*args, prompt_fits=False, tickets=tickets)
     payload = {"text": fit(f"{prefix}*{title}*\n\n{summary}", limit)}
     if workflow:
         # Workflow Builder can only use top-level keys as variables, and they
@@ -1277,6 +1280,7 @@ def notify_slack(title, body, ctx):
             "count": str(len(ctx.get("findings") or [])),
             "run_url": RUN_URL or "",
             "pull_request_url": ctx.get("pr_url") or "",
+            "ticket_url": tickets[0]["url"] if tickets else "",
         })
     post_json(url, payload)
 
@@ -1301,7 +1305,11 @@ def notify_jira(title, body, ctx):
         {"fields": fields},
         {"Authorization": f"Basic {auth}"},
     )
-    print(f"  created {issue.get('key') if isinstance(issue, dict) else issue}")
+    key = issue.get("key") if isinstance(issue, dict) else None
+    print(f"  created {key or issue}")
+    if key:
+        return {"channel": "jira", "key": key,
+                "url": f"{env('JIRA_BASE_URL').rstrip('/')}/browse/{key}"}
 
 
 LINEAR_API = "https://api.linear.app/graphql"
@@ -1483,6 +1491,8 @@ def notify_linear(title, body, ctx):
         raise RuntimeError(f"Linear did not create the issue: {json.dumps(data)[:300]}")
     issue = created.get("issue") or {}
     print(f"  created {issue.get('identifier')} {issue.get('url') or ''}".rstrip())
+    if issue.get("identifier") and issue.get("url"):
+        return {"channel": "linear", "key": issue["identifier"], "url": issue["url"]}
 
 
 def notify_email(title, body, ctx):
@@ -1565,6 +1575,8 @@ def notify_webhook(title, body, ctx):
             "title": title,
             "text": body,
             "pull_request_url": ctx["pr_url"] or None,
+            # The Jira, Linear or GitHub issues this run opened, if any.
+            "tickets": ctx.get("tickets") or [],
             "run_url": RUN_URL or None,
             "agent_prompt": ctx.get("agent_prompt") or None,
             "findings": [
@@ -1593,7 +1605,10 @@ def notify_github_issue(title, body, ctx):
     result = subprocess.run(cmd, input=body, capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError((result.stderr or result.stdout).strip()[-400:])
-    print(f"  created {result.stdout.strip()}")
+    url = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
+    print(f"  created {url}")
+    if re.match(r"^https?://\S+/issues/\d+$", url):
+        return {"channel": "github-issue", "key": "#" + url.rsplit("/", 1)[1], "url": url}
 
 
 def google_access_token(scope):
@@ -1709,6 +1724,21 @@ CHANNELS = {
 }
 # The GitHub token is always present, so issues are only opened when asked for.
 EXPLICIT_ONLY = {"github-issue"}
+# Channels that open a ticket. They send first, so the others can link to
+# what they opened; each returns {"channel", "key", "url"}, or None.
+TICKET_CHANNELS = ("jira", "linear", "github-issue")
+TICKET_NAMES = {"jira": "Jira", "linear": "Linear", "github-issue": "GitHub issue"}
+
+
+def ticket_lines(tickets):
+    """One line per ticket this run opened, such as "Jira ticket: SEC-12 <url>"."""
+    return "\n".join(f"{TICKET_NAMES.get(t['channel'], t['channel'])} ticket: {t['key']} {t['url']}"
+                     for t in tickets)
+
+
+def with_tickets(body, tickets):
+    """body with the ticket lines first, where a cut from the end can't reach."""
+    return f"{ticket_lines(tickets)}\n\n{body}" if tickets else body
 
 
 def input_name(var):
@@ -2528,20 +2558,30 @@ def main():
     body = notification_body(findings, triage, pr_url, prompt_text)
 
     print(f"{title}\n\n{body}\n")
-    if env("GITHUB_STEP_SUMMARY"):
-        with open(env("GITHUB_STEP_SUMMARY"), "a") as f:
-            f.write(f"## {title}\n\n{body}\n")
 
-    ctx = {"findings": findings, "pr_url": pr_url, "triage": triage, "agent_prompt": prompt_text}
+    ctx = {"findings": findings, "pr_url": pr_url, "triage": triage, "agent_prompt": prompt_text,
+           "tickets": []}
     sent, failed = 0, len(config_errors)
-    for name in channels:
+    # Ticket channels first, so the rest can link to what they opened.
+    ordered = sorted(channels, key=lambda name: name not in TICKET_CHANNELS)
+    for name in ordered:
         try:
             print(f"Notifying {name}...")
-            CHANNELS[name][1](title, body, ctx)
+            if name in TICKET_CHANNELS:
+                ticket = CHANNELS[name][1](title, body, ctx)
+                if ticket:
+                    ctx["tickets"].append(ticket)
+            else:
+                CHANNELS[name][1](title, with_tickets(body, ctx["tickets"]), ctx)
             sent += 1
         except Exception as e:
             failed += 1
             print(f"::error::{name} notification failed: {e}")
+
+    # Written after sending, so it can link to the tickets opened.
+    if env("GITHUB_STEP_SUMMARY"):
+        with open(env("GITHUB_STEP_SUMMARY"), "a") as f:
+            f.write(f"## {title}\n\n{with_tickets(body, ctx['tickets'])}\n")
 
     if not channels and not config_errors:
         print("::warning::Advisories found but no notification channel is configured.")
