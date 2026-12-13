@@ -440,7 +440,7 @@ changed.
   automations or agents that act on assignment, labels or state.
 - **Slack**: `slack-mention` to ping a person or bot. Slack gets a short
   overview rather than the full list: counts by severity, the fix pull
-  request, then the AI triage or one line per affected package (most urgent
+  request, any ticket links, then the AI triage or one line per affected package (most urgent
   first, up to 10), and a link to the run for the details. With
   `agent-prompt`, the prompt is added whole if it fits; if not, Slack gets a
   pointer to the run summary, which always has it.
@@ -453,8 +453,9 @@ changed.
   - `text`: the whole message, mention and title included. Use it alone.
   - `title` and `summary`: the title, and the message without the mention
     and title, for a message that lays out `{title}` itself.
-  - `repository`, `count`, `run_url` and `pull_request_url` (empty when
-    there is none).
+  - `repository`, `count`, `run_url`, `pull_request_url` and `ticket_url`
+    (the first Jira, Linear or GitHub issue the run opened), each empty when
+    there is none.
 
   Keep the wording you add around the variables short: the message step's
   own limit (about 3000 characters) counts it too. A message step that fails
@@ -471,6 +472,16 @@ changed.
   Its `event` is `clap_clinic.findings`, kept from before the rename until
   v2.
 - **Google Sheets**: one row per finding as a running log.
+
+**Links to the ticket.** When Jira, Linear or `github-issue` is in `notify`,
+those channels send first, and the others link to what they opened: Slack's
+message, the email and the run summary get a line such as `Linear ticket:
+GIT-1 https://linear.app/...` near the top, the webhook gets a `tickets`
+list (`channel`, `key` and `url` for each), and a Slack Workflow Builder
+trigger gets `ticket_url`. (With a very low `slack-max-length`, a long
+title can leave no room for the ticket line in Slack.) If a ticket channel fails, the others still send,
+without its link. Google Sheets doesn't get one, so existing sheets keep
+their columns. The ticket channels don't link to each other.
 
 ## Linear
 
