@@ -457,7 +457,7 @@ def read_report(path):
 # malware squat on that name, does not apply to it.
 LOCAL_SPECIFIERS = ("link:", "file:", "portal:", "workspace:")
 LOCAL_PACKAGES = {}  # lockfile path -> its local packages, or None
-LOCAL_SKIPPED = set()  # (lockfile, name, version) already logged
+LOCAL_SKIPPED = set()  # (lockfile, name, version, advisory) already logged
 
 
 def is_local_spec(spec):
@@ -495,6 +495,8 @@ def yarn_local(text):
             specs = [split_spec(part) for part in line[:-1].split(",")]
         elif specs and line.strip().startswith("version "):
             version = line.strip()[len("version "):].strip().strip('"')
+            # Keyed by name and version: in the rare lockfile with a file:
+            # copy and a registry copy at the same version, both are skipped.
             for name, spec in specs:
                 if is_local_spec(spec):
                     local[(name, version)] = spec
@@ -505,36 +507,64 @@ def yarn_local(text):
 def npm_local(text):
     """Local packages in a package-lock.json or npm-shrinkwrap.json: links
     (workspaces and file: dependencies), file: tarballs, and the workspace
-    folders themselves."""
+    folders themselves. Keyed by exact version only, never the name alone:
+    a registry copy of the same name elsewhere in node_modules stays
+    checked. A local package with no version is keyed by "" (and a v1
+    file: one by its file: text too), as the scanner then has no version."""
     data = json.loads(text)
     if not isinstance(data, dict):
         raise ValueError("not a package-lock.json")
     local = {}
+
+    def add(name, versions, how):
+        for version in versions:
+            local[(name, str(version))] = how
+
     packages = data.get("packages")
-    if isinstance(packages, dict):  # lockfile v2 and v3
+    if isinstance(packages, dict):  # lockfile v2 and v3 (v2 also has v1's tree)
         for path, entry in packages.items():
             if not path or not isinstance(entry, dict):
                 continue
             name = entry.get("name") or path.rsplit("node_modules/", 1)[-1]
-            target = packages.get(entry.get("resolved")) if entry.get("link") else None
             if entry.get("link"):
-                version = (target or {}).get("version") if isinstance(target, dict) else None
-                local[(name, str(version or "*"))] = f"link to {entry.get('resolved')}"
+                target = packages.get(entry.get("resolved"))
+                version = target.get("version") if isinstance(target, dict) else None
+                # The link row itself has no version; its target has one.
+                add(name, {"", version or ""}, f"link to {entry.get('resolved')}")
             elif str(entry.get("resolved") or "").startswith("file:"):
-                local[(name, str(entry.get("version") or "*"))] = entry["resolved"]
+                add(name, {entry.get("version") or ""}, entry["resolved"])
             elif "node_modules/" not in path:
-                local[(name, str(entry.get("version") or "*"))] = f"workspace {path}"
+                add(name, {entry.get("version") or ""}, f"workspace {path}")
+        return local
 
-    def walk(deps):  # lockfile v1
+    def walk(deps):  # lockfile v1 only
         for name, entry in (deps or {}).items():
             if not isinstance(entry, dict):
                 continue
-            if str(entry.get("version") or "").startswith("file:"):
-                local[(name, "*")] = entry["version"]
+            version = str(entry.get("version") or "")
+            if version.startswith("file:"):
+                add(name, {"", version}, version)
             walk(entry.get("dependencies"))
     if isinstance(data.get("dependencies"), dict):
         walk(data["dependencies"])
     return local
+
+
+def pnpm_key(key, entry):
+    """A pnpm packages key as (name, version or local spec):
+    "/@scope/name@1.0.0(peer)" and "name@1.0.0" (lockfile 6 and 9),
+    "/@scope/name/1.0.0_peer" (lockfile 5), and "file:vendor/x" (lockfile
+    5's local packages, named in the entry)."""
+    if is_local_spec(key):
+        return (entry.get("name") if isinstance(entry, dict) else None) or "", key
+    key = key.lstrip("/")
+    # Lockfile 5 is name/version[_peers] (peers use + for /); 6 and 9 put
+    # peers in brackets, which can hold a /, so they are left out here.
+    parts = key.split("(", 1)[0].split("/")
+    if len(parts) == (3 if key.startswith("@") else 2):
+        name, version = key.rsplit("/", 1)
+        return name, version.split("_", 1)[0]
+    return split_spec(key)
 
 
 def pnpm_local(text):
@@ -562,7 +592,7 @@ def pnpm_local(text):
         for part in ("packages", "snapshots"):
             entries = data.get(part)
             for key in (entries if isinstance(entries, dict) else ()):
-                name, spec = split_spec(str(key).lstrip("/"))
+                name, spec = pnpm_key(str(key), entries[key])
                 if is_local_spec(spec):
                     local[(name, "*")] = spec
                 elif name:
@@ -641,8 +671,6 @@ def package_snapshot(report, label=None):
         entries = snapshot.setdefault(source, set())
         for pkg in result.get("packages") or []:
             info = pkg.get("package") or {}
-            if not label and local_resolution(path, info.get("name"), info.get("version")):
-                continue  # the repo's own code: never new
             entries.add((
                 str(info.get("ecosystem") or ""),
                 str(info.get("name") or "?"),
@@ -728,15 +756,9 @@ def load_findings(seen, path=None, label=None, new=None, baseline=False):
             info = pkg.get("package") or {}
             name, version = info.get("name", "?"), info.get("version", "?")
             lockfile = label or (os.path.relpath(source) if source else "")
-            resolved = None if label else local_resolution(source, name, version)
-            if resolved:
-                if any(not v.get("withdrawn") for v in pkg.get("vulnerabilities") or []) \
-                        and (lockfile, name, version) not in LOCAL_SKIPPED:
-                    LOCAL_SKIPPED.add((lockfile, name, version))
-                    ids = ", ".join(v.get("id", "?") for v in pkg["vulnerabilities"])
-                    print(f"Skipped {ids} for {name} {version} in {lockfile}: it is installed "
-                          f"from the repo ({resolved}), not a registry.")
-                continue
+            # Only a package with advisories needs its lockfile read.
+            resolved = (None if label or not pkg.get("vulnerabilities")
+                        else local_resolution(source, name, version))
             # Keyed as package_snapshot() keys it.
             is_new = bool(new) and (
                 lockfile, str(info.get("name") or "?"), str(info.get("version") or "?")
@@ -763,6 +785,13 @@ def load_findings(seen, path=None, label=None, new=None, baseline=False):
                 ):
                     continue
                 if ids & covered or (transitive and ids & covered_any_version):
+                    continue
+                if resolved:
+                    # It would have been reported: say why it isn't, once.
+                    if (lockfile, name, version, vid) not in LOCAL_SKIPPED:
+                        LOCAL_SKIPPED.add((lockfile, name, version, vid))
+                        print(f"Skipped {vid} for {name} {version} in {lockfile}: it is "
+                              f"installed from a local path ({resolved}), not a registry.")
                     continue
                 covered |= ids
                 covered_any_version |= ids

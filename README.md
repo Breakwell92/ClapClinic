@@ -782,7 +782,7 @@ read them.
   that already had a header row does not get new headings: type them into
   O1, P1 and Q1.
 - Malware reports can be false positives; check a fresh one before acting.
-- A package your lockfile installs from the repo itself is never matched
+- A package your lockfile installs from a local path is never matched
   against registry advisories, so a malware report on a squatted copy of its
   name doesn't flag your own code. That's a `link:`, `file:`, `portal:` or
   `workspace:` package in `yarn.lock`, `package-lock.json`,

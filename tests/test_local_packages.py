@@ -88,9 +88,61 @@ NPM_V1 = {
     "name": "app", "lockfileVersion": 1,
     "dependencies": {
         "mine": {"version": "file:../mine"},
-        "left-pad": {"version": "1.0.0", "dependencies": {"nested": {"version": "file:nested"}}},
+        "left-pad": {"version": "1.0.0", "dependencies": {
+            "nested": {"version": "file:nested"},
+            # A registry copy of the local package's name: still checked.
+            "mine": {"version": "6.6.6"},
+        }},
     },
 }
+
+# npm 7 and 8 write v2: v3's packages plus v1's tree, where a workspace
+# link shows as a file: version.
+NPM_V2 = {
+    "name": "app", "lockfileVersion": 2,
+    "packages": {
+        "": {"name": "app", "workspaces": ["packages/*"]},
+        "node_modules/@acme/ui": {"resolved": "packages/ui", "link": True},
+        "packages/ui": {"name": "@acme/ui", "version": "2.0.0"},
+        "packages/tools": {"name": "tools"},  # private: no version
+        "node_modules/other/node_modules/@acme/ui": {"version": "1.0.0"},
+        "node_modules/x/node_modules/tools": {"version": "1.0.0"},
+    },
+    "dependencies": {
+        "@acme/ui": {"version": "file:packages/ui"},
+        "tools": {"version": "file:packages/tools"},
+        "other": {"version": "1.0.0", "dependencies": {"@acme/ui": {"version": "1.0.0"}}},
+    },
+}
+
+# pnpm 7 (lockfile 5): /name/version keys, and file: packages named inside.
+PNPM_V5 = textwrap.dedent('''\
+    lockfileVersion: 5.4
+
+    importers:
+
+      .:
+        specifiers:
+          '@acme/ui': workspace:*
+          vendored: file:vendor/vendored
+        dependencies:
+          '@acme/ui': link:packages/ui
+          vendored: file:vendor/vendored
+          other: 1.0.0
+
+    packages:
+
+      /@acme/ui/1.0.0_react@18.3.1:
+        resolution: {integrity: sha512-x}
+
+      /other/1.0.0:
+        resolution: {integrity: sha512-y}
+
+      file:vendor/vendored:
+        resolution: {directory: vendor/vendored, type: directory}
+        name: vendored
+        version: 1.0.0
+    ''')
 
 # pnpm 9 writes its own tools as a first document.
 PNPM = textwrap.dedent('''\
@@ -211,8 +263,9 @@ class ReactTest(LocalTestCase):
         self.assertEqual(found, [("@babel/code-frame", "7.26.2"), ("left-pad", "1.0.0")])
         self.assertIn(
             f"Skipped MAL-2025-19860 for eslint-plugin-react-internal 0.0.0 in "
-            f"{os.path.relpath(lock)}: it is installed from the repo "
+            f"{os.path.relpath(lock)}: it is installed from a local path "
             "(link:./scripts/eslint-rules), not a registry.", self.log)
+        self.assertNotIn("left-pad", self.log)
 
     def test_the_log_line_is_written_once(self):
         lock = self.lockfile("yarn.lock", REACT_YARN)
@@ -233,12 +286,43 @@ class ReactTest(LocalTestCase):
                                              vid="MAL-2025-19860")])
         self.assertEqual(found, [("eslint-plugin-react-internal", "6.6.6")])
 
-    def test_a_withdrawn_advisory_is_not_logged(self):
+    def test_only_advisories_that_would_be_reported_are_logged(self):
         lock = self.lockfile("yarn.lock", REACT_YARN)
-        pkg = package("eslint-plugin-react-internal", "0.0.0")
-        pkg["vulnerabilities"][0]["withdrawn"] = "2026-12-02T00:00:00Z"
+        pkg = package("eslint-plugin-react-internal", "0.0.0", vid="GHSA-live")
+        withdrawn = vuln("GHSA-gone", "eslint-plugin-react-internal")
+        withdrawn["withdrawn"] = "2026-12-02T00:00:00Z"
+        pkg["vulnerabilities"].append(withdrawn)
         self.assertEqual(self.findings(lock, [pkg]), [])
-        self.assertNotIn("Skipped", self.log)
+        self.assertIn("Skipped GHSA-live for", self.log)
+        self.assertNotIn("GHSA-gone", self.log)
+
+    def test_an_old_advisory_outside_the_window_is_not_logged(self):
+        # Not a baseline run: it would not have been reported anyway, so
+        # every run would otherwise repeat the line.
+        lock = self.lockfile("yarn.lock", REACT_YARN)
+        pkg = package("eslint-plugin-react-internal", "0.0.0", vid="GHSA-old")
+        pkg["vulnerabilities"][0]["published"] = "2020-01-01T00:00:00Z"
+        path = os.path.join(self.dir, "osv.json")
+        with open(path, "w") as f:
+            json.dump({"results": [{"source": {"path": lock, "type": "lockfile"},
+                                    "packages": [pkg]}]}, f)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.cc.load_findings({}, path), [])
+        self.assertEqual(out.getvalue(), "")
+
+    def test_malware_is_logged_whatever_its_age(self):
+        lock = self.lockfile("yarn.lock", REACT_YARN)
+        pkg = package("eslint-plugin-react-internal", "0.0.0", vid="MAL-2025-19860")
+        pkg["vulnerabilities"][0]["published"] = "2020-01-01T00:00:00Z"
+        path = os.path.join(self.dir, "osv.json")
+        with open(path, "w") as f:
+            json.dump({"results": [{"source": {"path": lock, "type": "lockfile"},
+                                    "packages": [pkg]}]}, f)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.cc.load_findings({}, path), [])
+        self.assertIn("Skipped MAL-2025-19860", out.getvalue())
 
 
 class LockfileTest(LocalTestCase):
@@ -264,9 +348,25 @@ class LockfileTest(LocalTestCase):
 
     def test_package_lock_v1_file_dependencies(self):
         lock = self.lockfile("package-lock.json", NPM_V1)
-        found = self.findings(lock, [package("mine", "1.0.0"), package("nested", "1.0.0"),
-                                     package("left-pad", "1.0.0")])
-        self.assertEqual(found, [("left-pad", "1.0.0")])
+        found = self.findings(lock, [package("mine", ""), package("mine", "file:../mine"),
+                                     package("nested", ""), package("left-pad", "1.0.0"),
+                                     package("mine", "6.6.6")])
+        self.assertEqual(found, [("left-pad", "1.0.0"), ("mine", "6.6.6")])
+
+    def test_package_lock_v2_keeps_registry_copies(self):
+        # v2's v1-style tree is not read: its file: versions would name the
+        # package without a version.
+        lock = self.lockfile("package-lock.json", NPM_V2)
+        found = self.findings(lock, [
+            package("@acme/ui", "2.0.0"), package("@acme/ui", ""), package("tools", ""),
+            package("@acme/ui", "1.0.0"), package("tools", "1.0.0")])
+        self.assertEqual(found, [("@acme/ui", "1.0.0"), ("tools", "1.0.0")])
+
+    def test_a_link_row_without_a_version(self):
+        lock = self.lockfile("package-lock.json", {"lockfileVersion": 3, "packages": {
+            "node_modules/@acme/ui": {"resolved": "packages/ui", "link": True}}})
+        self.assertEqual(self.findings(lock, [package("@acme/ui", "")]), [])
+        self.assertEqual(self.findings(lock, [package("@acme/ui", "1.0.0")]), [("@acme/ui", "1.0.0")])
 
     def test_pnpm_workspace_links_and_file_packages(self):
         lock = self.lockfile("pnpm-lock.yaml", PNPM)
@@ -280,6 +380,26 @@ class LockfileTest(LocalTestCase):
         ])
         self.assertEqual(found, [("@acme/ui", "1.0.0"), ("left-pad", "1.0.0"),
                                  ("old-thing", "1.0.0")])
+
+    def test_pnpm_lockfile_5(self):
+        lock = self.lockfile("pnpm-lock.yaml", PNPM_V5)
+        found = self.findings(lock, [package("@acme/ui", "0.0.0"), package("vendored", "1.0.0"),
+                                     package("@acme/ui", "1.0.0"), package("other", "1.0.0")])
+        self.assertEqual(found, [("@acme/ui", "1.0.0"), ("other", "1.0.0")])
+
+    def test_pnpm_keys(self):
+        for key, entry, expected in (
+                ("/@acme/ui@1.0.0(react@18)", {}, ("@acme/ui", "1.0.0(react@18)")),
+                ("left-pad@1.0.0", {}, ("left-pad", "1.0.0")),
+                ("/@acme/ui/1.0.0_react@18", {}, ("@acme/ui", "1.0.0")),
+                ("/other/1.0.0", {}, ("other", "1.0.0")),
+                ("/@acme/ui@1.0.0(@types/react@18)", {}, ("@acme/ui", "1.0.0(@types/react@18)")),
+                ("left-pad@1.0.0(@types/node@20)", {}, ("left-pad", "1.0.0(@types/node@20)")),
+                ("file:vendor/x", {"name": "x"}, ("x", "file:vendor/x")),
+                ("file:vendor/x", None, ("", "file:vendor/x")),
+                ("/lonely", {}, ("lonely", ""))):
+            with self.subTest(key):
+                self.assertEqual(self.cc.pnpm_key(key, entry), expected)
 
     def test_composer_path_repositories(self):
         lock = self.lockfile("composer.lock", COMPOSER)
@@ -331,16 +451,29 @@ class ScopeTest(LocalTestCase):
         self.findings(lock, [package("left-pad", "1.0.0")])
         self.assertEqual(len(reads), 1)
 
-    def test_local_packages_are_left_out_of_the_snapshot(self):
-        # So they never count as new dependencies.
+    def test_a_new_local_package_is_still_skipped(self):
+        # The snapshot lists every package, local ones too; a local one that
+        # is new is skipped all the same, so it never counts as new.
         lock = self.lockfile("yarn.lock", REACT_YARN)
-        self.findings(lock, [package("eslint-plugin-react-internal", "0.0.0"),
-                             package("left-pad", "1.0.0")])
-        snapshot = self.cc.package_snapshot(self.report)
-        self.assertEqual(list(snapshot.values()), [[["npm", "left-pad", "1.0.0"]]])
-        # An image's snapshot keeps everything.
-        snapshot = self.cc.package_snapshot(self.report, label="image app:1")
-        self.assertEqual(len(snapshot["image app:1"]), 2)
+        rel = os.path.relpath(lock)
+        report = {"results": [{"source": {"path": lock, "type": "lockfile"}, "packages": [
+            package("eslint-plugin-react-internal", "0.0.0", vid="GHSA-x")]}]}
+        report["results"][0]["packages"][0]["vulnerabilities"][0]["published"] = "2020-01-01T00:00:00Z"
+        path = os.path.join(self.dir, "osv.json")
+        with open(path, "w") as f:
+            json.dump(report, f)
+        new = {(rel, "eslint-plugin-react-internal", "0.0.0")}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.cc.load_findings({}, path, new=new), [])
+        self.assertEqual(list(self.cc.package_snapshot(report).values()),
+                         [[["npm", "eslint-plugin-react-internal", "0.0.0"]]])
+
+    def test_a_lockfile_without_advisories_is_not_read(self):
+        lock = self.lockfile("yarn.lock", REACT_YARN)
+        clean = package("left-pad", "1.0.0")
+        clean["vulnerabilities"] = []
+        self.findings(lock, [clean])
+        self.assertNotIn(lock, self.cc.LOCAL_PACKAGES)
 
 
 class SpecTest(GitSwabbedTestCase):
