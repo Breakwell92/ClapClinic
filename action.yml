@@ -166,8 +166,9 @@ inputs:
     description: >
       Set to "true" to open a pull request that updates affected npm
       (package-lock.json) and Composer (composer.lock) dependencies within your
-      existing version constraints. Needs contents: write and
-      pull-requests: write permissions on the job.
+      existing version constraints, and raises a direct dependency's minimum
+      version in package.json or composer.json to the fixed version. Needs
+      contents: write and pull-requests: write permissions on the job.
     default: ""
   ai-fix:
     description: >
