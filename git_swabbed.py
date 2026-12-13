@@ -9,6 +9,7 @@ config file. Configured through environment variables, which action.yml fills
 in from the action's inputs, and .github/git-swabbed.yml.
 """
 import base64
+import contextlib
 import gzip
 import hashlib
 import json
@@ -50,6 +51,7 @@ CONFIG_LAYOUT = [
     (None, "github-token", "github-token", False),
     (None, "repository", "repository", False),
     (None, "config-file", "config-file", False),
+    (None, "check-setup", "check-setup", False),
     ("scanning", "lookback-days", "lookback-days", True),
     ("scanning", "new-dependency-check", "new-dependency-check", True),
     ("scanning", "new-dependency-lookback", "new-dependency-lookback", True),
@@ -1298,6 +1300,14 @@ def notify_email(title, body, ctx):
     msg["From"] = env("EMAIL_FROM") or env("SMTP_USERNAME")
     msg["To"] = env("EMAIL_TO")
     msg.set_content(body)
+    with smtp_open() as server:
+        server.send_message(msg)
+
+
+@contextlib.contextmanager
+def smtp_open():
+    """Connects to the SMTP server, starts TLS as smtp-tls says and logs in.
+    Shared by notify_email and the setup check, which sends nothing."""
     host, port = env("SMTP_HOST"), int(env("SMTP_PORT", "587"))
     tls = SMTP_TLS
     if tls == "none" and port == 465:
@@ -1327,7 +1337,7 @@ def notify_email(title, body, ctx):
                 )
         if env("SMTP_USERNAME"):
             server.login(env("SMTP_USERNAME"), env("SMTP_PASSWORD"))
-        server.send_message(msg)
+        yield server
 
 
 def notification_title(findings, baseline=None):
@@ -2225,6 +2235,11 @@ def run():
     """main(), then the code scanning upload, which never changes the result.
     The commit and repo root are read first: a fix pull request leaves a fix
     branch checked out, and its commit is not the one that was scanned."""
+    if env("CHECK_SETUP"):
+        # check-setup: report what the settings need, and send nothing.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import setup_check
+        return setup_check.check(sys.modules[__name__], env("CHECK_SETUP").lower())
     sha, root = (head_commit(), repo_root()) if env("UPLOAD_SARIF").lower() == "true" else ("", None)
     code = main()
     upload_sarif(sha, root)

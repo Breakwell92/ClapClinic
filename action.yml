@@ -14,6 +14,14 @@ inputs:
       owner/name of the repo that was checked out. Only set this when one
       central workflow scans other repos; see example-org-workflow.yml.
     default: ${{ github.repository }}
+  check-setup:
+    description: >
+      "true" to check the setup instead of scanning: for the chosen settings,
+      reports which secrets and settings are present and which are missing,
+      and how to fix each one, and fails if anything needed is missing.
+      "live" also tests each credential with read-only calls. Either way
+      nothing is scanned, sent, opened or saved, and no secret is printed.
+    default: "false"
   config-file:
     description: >
       Path to a YAML file in the repo holding non-sensitive settings, grouped
@@ -287,6 +295,21 @@ outputs:
 runs:
   using: composite
   steps:
+    # check-setup skips every step below except the last, which then checks
+    # the setup instead of scanning, so no cache is restored or saved.
+    - name: Check the check-setup input
+      id: mode
+      shell: bash
+      env:
+        CHECK_SETUP: ${{ inputs.check-setup }}
+      run: |
+        mode=$(printf '%s' "$CHECK_SETUP" | tr '[:upper:]' '[:lower:]')
+        case $mode in
+          ""|false) echo "check=" >> "$GITHUB_OUTPUT" ;;
+          true|live) echo "check=$mode" >> "$GITHUB_OUTPUT" ;;
+          *) echo "::error::check-setup must be false, true or live"; exit 1 ;;
+        esac
+
     # The list of reported advisories is cached under the repository's
     # numeric ID, which stays the same when the repo is renamed. The
     # workflow's own repo has its ID in the context; an org workflow looks
@@ -297,6 +320,7 @@ runs:
     # everything again, while a failed job reports and saves nothing.
     - name: Find the repository's ID
       id: repo
+      if: steps.mode.outputs.check == ''
       shell: bash
       env:
         REPO: ${{ inputs.repository }}
@@ -348,6 +372,7 @@ runs:
     # Remembers which advisories were already reported, so a multi-day lookback on
     # a daily schedule does not notify twice for the same advisory.
     - name: Restore list of advisories already reported
+      if: steps.mode.outputs.check == ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .git-swabbed
@@ -360,7 +385,7 @@ runs:
     # there is no list under the ID yet, restore that one; the step above
     # saves it under the ID at the end of the job.
     - name: Restore the list saved under the repository's name
-      if: hashFiles('.git-swabbed/**') == ''
+      if: steps.mode.outputs.check == '' && hashFiles('.git-swabbed/**') == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .git-swabbed
@@ -379,7 +404,7 @@ runs:
     # the old list is used for that run, and some advisories reported since
     # the upgrade can be reported again.
     - name: Restore the list saved under the old name
-      if: hashFiles('.git-swabbed/**') == ''
+      if: steps.mode.outputs.check == '' && hashFiles('.git-swabbed/**') == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .clap-clinic
@@ -387,7 +412,7 @@ runs:
         restore-keys: clap-clinic-seen-${{ inputs.repository }}-
 
     - name: Move the old list to the new name
-      if: hashFiles('.git-swabbed/**') == ''
+      if: steps.mode.outputs.check == '' && hashFiles('.git-swabbed/**') == ''
       shell: bash
       run: |
         if [ -d .clap-clinic ] && [ ! -e .git-swabbed ]; then
@@ -396,6 +421,7 @@ runs:
         fi
 
     - name: Install osv-scanner
+      if: steps.mode.outputs.check == ''
       shell: bash
       env:
         OSV_VERSION: ${{ inputs.osv-scanner-version }}
@@ -445,6 +471,7 @@ runs:
         echo "Installed osv-scanner $OSV_VERSION ($name, sha256 $actual)"
 
     - name: Match known advisories against this repo's lockfiles
+      if: steps.mode.outputs.check == ''
       shell: bash
       env:
         SCAN_PATH: ${{ inputs.scan-path }}
@@ -464,6 +491,7 @@ runs:
       shell: bash
       env:
         WATCH_REPOSITORY: ${{ inputs.repository }}
+        CHECK_SETUP: ${{ steps.mode.outputs.check }}
         CONFIG_FILE: ${{ inputs.config-file }}
         IMAGES: ${{ inputs.images }}
         EXPLOIT_SIGNALS: ${{ inputs.exploit-signals }}

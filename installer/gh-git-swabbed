@@ -180,6 +180,12 @@ on:
   schedule:
     - cron: "17 6 * * *" # every day at 06:17 UTC
   workflow_dispatch:
+    inputs:
+      check-setup:
+        description: "Check the setup instead of scanning: true checks every secret and setting is present, live also tests each credential. Nothing is sent."
+        type: choice
+        options: ["false", "true", "live"]
+        default: "false"
 
 permissions:
 EOF
@@ -202,9 +208,10 @@ jobs:
 
       # Other settings live in .github/git-swabbed.yml
       - uses: $ACTION
+        with:
+          check-setup: \${{ inputs.check-setup || 'false' }}
 EOF
   if [ ${#inputs[@]} -gt 0 ]; then
-    echo "        with:"
     printf '          %s\n' ${inputs[@]+"${inputs[@]}"}
   fi
 } > "$workflow"
@@ -290,5 +297,8 @@ if [ ${#secrets[@]} -gt 0 ]; then
 fi
 
 echo
-echo "Next: commit the two files, push, then run the workflow once from the"
-echo "Actions tab (or: gh workflow run git-swabbed.yml) to check it works."
+echo "Next: commit the two files and push, then check the setup. This scans"
+echo "and sends nothing, and says what is missing:"
+echo "  gh workflow run git-swabbed.yml -f check-setup=true"
+echo "(or -f check-setup=live to also test each credential). Then run it for"
+echo "real from the Actions tab, or with: gh workflow run git-swabbed.yml"
