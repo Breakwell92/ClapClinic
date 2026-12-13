@@ -28,3 +28,7 @@ This repo is a copy of the `installer/` folder in
 [Breakwell92/GitSwabbed](https://github.com/Breakwell92/GitSwabbed), updated
 automatically whenever that folder changes. Open issues and pull requests
 there, not here.
+
+## Licence
+
+[MIT](LICENSE), the same as GitSwabbed.
