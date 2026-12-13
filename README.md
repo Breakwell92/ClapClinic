@@ -370,11 +370,15 @@ How the minimum versions are raised:
   string changes, and the lockfile is brought back in step without changing
   any locked version.
 - **Transitive dependencies** get the lockfile update alone.
+- **With `ai-fix`,** this happens after the AI's changes, and a manifest the AI
+  changed is left as the AI left it.
+- **npm `overrides`:** a package the root's `overrides` also sets is left alone,
+  because npm rejects an override that differs from the requirement.
 - **Left as they are:** anything that isn't a plain version range, such as
   `*`, a tag, git, `file:` or `workspace:`. Also a range that can't be raised
   cleanly, such as an `||` range where it isn't clear which alternatives to
-  keep, or a raise that would lower the range's maximum. The pull request
-  says why.
+  keep, a raise that would lower the range's maximum, or an exact version
+  whose fix is a new major version. The pull request says why.
 - **No re-scan, no change:** without one, nothing is known to be fixed, so the
   manifests are left alone.
 - **No pull request, no change:** if it can't be opened, the checkout is put

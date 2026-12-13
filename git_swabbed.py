@@ -820,7 +820,7 @@ def load_findings(seen, path=None, label=None, new=None, baseline=False):
                     if (aff.get("package") or {}).get("name") == name
                     for rng in aff.get("ranges") or []
                     if rng.get("type") in ("SEMVER", "ECOSYSTEM")
-                ]
+                ] or None  # only versions lists or git ranges: not readable here
                 severity = (vuln.get("database_specific") or {}).get("severity") or (
                     f"CVSS {group_severity[vid]}" if group_severity.get(vid) else "unknown"
                 )
@@ -2375,9 +2375,10 @@ def affected_intervals(event_lists):
         start = None
         for event in events:
             if "introduced" in event:
-                start = version_tuple(event["introduced"])
-                if start is None:
+                introduced = version_tuple(event["introduced"])
+                if introduced is None:
                     return None
+                start = introduced if start is None else min(start, introduced)
             elif "fixed" in event and start is not None:
                 end = version_tuple(event["fixed"])
                 if end is None:
@@ -2410,12 +2411,18 @@ def raised_requirement(spec, locked, composer, intervals):
     alternatives = re.split(r"\s*\|\|\s*", spec.strip())
     bounds = [range_bounds(a, composer) for a in alternatives]
     if None in bounds:
+        if all(range_bounds(a, composer) for a in re.split(r"\s*\|+\s*", spec.strip())):
+            return None, "it separates its alternatives with a single |"
         return None, None
     holding = [i for i, (lo, hi) in enumerate(bounds) if lo <= locked_at < hi]
     if len(alternatives) == 1:
         op, (lo, hi) = PLAIN_RANGE.match(spec.strip()).group(1), bounds[0]
-        if op == "":  # an exact version becomes the fixed one
-            return (locked, None) if locked_at > lo else (None, None)
+        if op == "":  # an exact version becomes the fixed one, in the same major
+            if locked_at <= lo:
+                return None, None
+            if locked_at[0] != lo[0] or (lo[0] == 0 and locked_at[1] != lo[1]):
+                return None, f"the locked version {locked} is a new major version"
+            return locked, None
         if locked_at <= lo:
             return None, None
         if not holding:
@@ -2443,8 +2450,9 @@ def raised_requirement(spec, locked, composer, intervals):
         elif not any(a <= lo and (b is None or hi <= b) for a, b in overlaps):
             return None, f"'{alternative}' allows both affected and fixed versions"
         # else: it allows only affected versions, so it is dropped
-    new = " || ".join(kept)
-    return (new, None) if new != spec.strip() else (None, None)
+    if kept == alternatives:  # spacing aside, nothing changed
+        return None, None
+    return " || ".join(kept), None
 
 
 def json_member(text, start, key):
@@ -2562,58 +2570,66 @@ def raise_manifest_floors(resolved, findings, skip=()):
     for f in resolved:
         if os.path.basename(f["lockfile"]) in MANIFESTS:
             by_package.setdefault((f["lockfile"], f["package"]), set()).add(f["id"])
-    edits, left = {}, []  # manifest -> [(section, key, old, new, lockfile, ids)]
+    edits, left = {}, []  # lockfile -> manifest -> [change]
     for (lockfile, package), ids in sorted(by_package.items()):
         composer = os.path.basename(lockfile) == "composer.lock"
         events = [AFFECTED_RANGES.get((f["id"], f["package"]))
                   for f in findings if f["lockfile"] == lockfile and f["package"] == package]
         intervals = None if None in events else affected_intervals(
             [e for lists in events for e in lists])
+        # npm refuses an override that differs from a direct dependency's
+        # requirement, so a package the root overrides is left to a person.
+        overrides = {} if composer else read_json(
+            os.path.join(os.path.dirname(lockfile) or ".", "package.json")).get("overrides")
         for manifest, section, key, spec, locked in direct_requirements(lockfile, package):
             if manifest in skip:
                 continue
             new, why = raised_requirement(spec, locked, composer, intervals)
+            if new and isinstance(overrides, dict) and key in overrides:
+                new, why = None, "npm overrides also sets its version"
             change = {"manifest": manifest, "section": section, "package": key, "old": spec,
                       "new": new, "lockfile": lockfile, "ids": sorted(ids)}
             if new:
-                edits.setdefault(manifest, []).append(change)
+                edits.setdefault(lockfile, {}).setdefault(manifest, []).append(change)
             elif why:
                 left.append(dict(change, reason=why))
     raised = []
-    for lockfile in sorted({c["lockfile"] for changes in edits.values() for c in changes}):
-        manifests = {m: c for m, c in edits.items() if c[0]["lockfile"] == lockfile}
-        before = {path: read_text(path) for path in [*manifests, lockfile]}
-        versions = locked_versions(lockfile)
-        done, failed = [], False
-        for manifest, changes in manifests.items():
-            text = before[manifest]
-            for change in changes:
-                text = text and set_requirement(text, change["section"], change["package"],
-                                                change["old"], change["new"])
-            if text is None:
-                failed = True
-                break
-            write_text(manifest, text)
-            done += changes
-        if not failed:
-            cmd = REGENERATORS[os.path.basename(lockfile)]
-            folder = os.path.dirname(lockfile) or "."
-            print(f"Fix PR: running {' '.join(cmd)} in {folder}")
-            result = subprocess.run(cmd, cwd=folder, capture_output=True, text=True)
-            if result.returncode:
-                failed = f"{cmd[0]} failed: {result.stderr.strip()[-400:]}"
-            elif locked_versions(lockfile) != versions:
-                failed = "it changed a locked version"
+    for lockfile, manifests in sorted(edits.items()):
+        before, failed = {}, None
+        try:
+            before = {path: read_text(path) for path in [*manifests, lockfile]}
+            versions = locked_versions(lockfile)
+            for manifest, changes in manifests.items():
+                text = before[manifest]
+                for change in changes:
+                    text = text and set_requirement(text, change["section"], change["package"],
+                                                    change["old"], change["new"])
+                if text is None:
+                    failed = "the manifest could not be edited"
+                    break
+                write_text(manifest, text)
+            if not failed:
+                cmd = REGENERATORS[os.path.basename(lockfile)]
+                folder = os.path.dirname(lockfile) or "."
+                print(f"Fix PR: running {' '.join(cmd)} in {folder}")
+                result = subprocess.run(cmd, cwd=folder, capture_output=True, text=True)
+                if result.returncode:
+                    failed = (f"the lockfile could not be brought back in step ({cmd[0]} "
+                              f"failed: {result.stderr.strip()[-400:]})")
+                elif locked_versions(lockfile) != versions:
+                    failed = "bringing the lockfile back in step changed a locked version"
+        except Exception as e:  # a missing package manager, an unreadable file
+            failed = f"the change could not be made ({e})"
         if failed:
             for path, text in before.items():
                 write_text(path, text)
             print(f"::warning::Could not raise the minimum versions in the manifests for "
-                  f"{lockfile}, so they are left as they were"
-                  + (f": {workflow_data(failed)}" if isinstance(failed, str) else "."))
-            left += [dict(c, new=None, reason="the lockfile could not be brought back in step")
+                  f"{lockfile}, so they are left as they were: {workflow_data(failed)}")
+            reason = failed.split(" (")[0]
+            left += [dict(c, new=None, reason=reason)
                      for changes in manifests.values() for c in changes]
             continue
-        raised += done
+        raised += [c for changes in manifests.values() for c in changes]
     return raised, left
 
 
@@ -2918,8 +2934,8 @@ def create_fix_pr(findings, triage):
         intro = (
             "Automated dependency update from GitSwabbed. The new versions "
             "were chosen by the package manager within this repo's existing "
-            "version constraints, and each direct dependency's minimum version "
-            "was raised to the one now locked; no code was written by AI. "
+            "version constraints, and the minimum versions of the direct "
+            "dependencies listed below were raised to match; no code was written by AI. "
             "Please review and let CI run before merging."
         )
     else:
@@ -2937,8 +2953,7 @@ def create_fix_pr(findings, triage):
     ]
     if raised:
         body.append(
-            "Minimum versions raised, so the manifests no longer allow the "
-            "affected versions:\n" + "\n".join(requirement(c) for c in raised)
+            "Minimum versions raised to the version now locked:\n" + "\n".join(requirement(c) for c in raised)
         )
     if left:
         body.append(
@@ -2994,6 +3009,7 @@ def create_fix_pr(findings, triage):
     except Exception:
         # No pull request, so put the checkout back as it was: the
         # lockfiles and manifests this run changed are not left behind.
+        git("reset", "-q")  # unstages, so a failed commit's files are put back too
         git("checkout", "-q", base if base and base != "HEAD" else start)
         discard()
         raise

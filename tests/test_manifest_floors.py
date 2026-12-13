@@ -23,12 +23,11 @@ ROOT_PACKAGE = """{
   "dependencies": {
     "left-pad": "^1.0.0",
     "lodash": "^4.17.0"
-  },
-  "overrides": {
-    "lodash": "^4.17.0"
   }
 }
 """
+WITH_OVERRIDES = ROOT_PACKAGE.replace(
+    '  }\n}\n', '  },\n  "overrides": {\n    "lodash": "^4.17.0"\n  }\n}\n')
 # A workspace package with its own formatting: tabs, no trailing newline.
 WORKSPACE_PACKAGE = (
     '{\n\t"name": "a",\n\t"devDependencies": {\n\t\t"minimist": "~1.2.0"\n\t}\n}'
@@ -123,10 +122,21 @@ class RaisedRequirementTest(GitSwabbedTestCase):
                      ">=1.0 <2.0", "^4.17.0-beta.1", "git+https://github.com/a/b.git",
                      "github:a/b#v1", "https://example.test/b.tgz", "file:../b",
                      "link:../b", "workspace:*", "workspace:^1.0.0", "npm:other@^1.0.0",
-                     "^1.0 | ^2.0", "dev-main", "^1.0@dev", "1.0.x-dev as 1.0.1"):
+                     "dev-main", "^1.0@dev", "1.0.x-dev as 1.0.1"):
             with self.subTest(spec):
                 self.assertEqual(self.raise_(spec, "4.17.21"), (None, None))
                 self.assertEqual(self.raise_(spec, "4.17.21", True), (None, None))
+
+    def test_a_single_pipe_or_is_left_and_explained(self):
+        self.assertEqual(self.raise_("^1.0 | ^2.0", "2.3.1", True),
+                         (None, "it separates its alternatives with a single |"))
+
+    def test_an_exact_version_does_not_jump_a_major_version(self):
+        self.assertEqual(self.raise_("4.17.20", "5.0.0"),
+                         (None, "the locked version 5.0.0 is a new major version"))
+        self.assertEqual(self.raise_("0.2.3", "0.3.0")[1],
+                         "the locked version 0.3.0 is a new major version")
+        self.assertEqual(self.raise_("0.2.3", "0.2.4"), ("0.2.4", None))
 
     def test_a_locked_pre_release_or_unusual_version_changes_nothing(self):
         for locked in ("4.18.0-rc.1", "4.17.21.1", "dev-main", "", None):
@@ -175,8 +185,10 @@ class RaisedRequirementTest(GitSwabbedTestCase):
         # The same rules for npm.
         self.assertEqual(self.raise_("^1.0.0 || ^2.0.0", "2.3.1", False, only_2x_affected),
                          ("^1.0.0 || ^2.3.1", None))
-        # Nothing to change.
+        # Nothing to change, spacing included.
         self.assertEqual(self.raise_("^1.0 || ^2.3.1", "2.3.1", True, only_2x_affected),
+                         (None, None))
+        self.assertEqual(self.raise_("^1.0||^2.3.1", "2.3.1", True, only_2x_affected),
                          (None, None))
 
 
@@ -190,6 +202,12 @@ class AffectedIntervalsTest(GitSwabbedTestCase):
                 [{"introduced": "3.0.0"}],
             ]),
             [((0, 0, 0), (2, 3, 1)), ((3, 0, 0), None)])
+
+    def test_a_repeated_introduced_keeps_the_earliest(self):
+        self.assertEqual(
+            self.cc.affected_intervals([[{"introduced": "0"}, {"introduced": "1.0.0"},
+                                         {"fixed": "1.2.0"}]]),
+            [((0, 0, 0), (1, 2, 0))])
 
     def test_unmodelled_events_give_none(self):
         for events in ([{"introduced": "0"}, {"last_affected": "1.2.3"}],
@@ -205,12 +223,24 @@ class AffectedIntervalsTest(GitSwabbedTestCase):
                          [[{"introduced": "0"}, {"fixed": "1.3.0"}]])
         self.assertNotIn(("GHSA-fres-h000-0001", "right-pad"), self.cc.AFFECTED_RANGES)
 
+    def test_an_advisory_without_readable_ranges_is_kept_as_unknown(self):
+        from helpers import fixture
+        with open(fixture("fresh.json")) as f:
+            report = json.load(f)
+        vuln = report["results"][0]["packages"][0]["vulnerabilities"][0]
+        vuln["affected"] = [{"package": {"name": "left-pad", "ecosystem": "npm"},
+                             "versions": ["1.0.0"],
+                             "ranges": [{"type": "GIT", "events": [{"introduced": "abc"}]}]}]
+        write("scan.json", report)
+        self.cc.load_findings({}, "scan.json")
+        self.assertIsNone(self.cc.AFFECTED_RANGES[("GHSA-fres-h000-0001", "left-pad")])
+
 
 class SetRequirementTest(GitSwabbedTestCase):
     def test_only_the_version_string_changes(self):
-        for text in (ROOT_PACKAGE, ROOT_PACKAGE.replace("\n", "\r\n"),
-                     ROOT_PACKAGE.rstrip("\n"), "﻿" + ROOT_PACKAGE,
-                     ROOT_PACKAGE.replace("  ", "    ")):
+        for text in (WITH_OVERRIDES, WITH_OVERRIDES.replace("\n", "\r\n"),
+                     WITH_OVERRIDES.rstrip("\n"), "\ufeff" + WITH_OVERRIDES,
+                     WITH_OVERRIDES.replace("  ", "    ")):
             with self.subTest(repr(text[:12])):
                 new = self.cc.set_requirement(text, "dependencies", "lodash",
                                               "^4.17.0", "^4.18.1")
@@ -339,6 +369,49 @@ class RaiseManifestFloorsTest(GitSwabbedTestCase):
         self.assertEqual(read("composer.json"), COMPOSER_JSON)
         self.assertEqual(self.runs, [])
 
+    def test_an_or_range_with_unknown_affected_versions_is_left_and_explained(self):
+        write("composer.json", COMPOSER_JSON)
+        write("composer.lock", COMPOSER_LOCK)
+        f = finding("monolog/monolog", "composer.lock")
+        self.cc.AFFECTED_RANGES[(f["id"], f["package"])] = None
+        raised, left = self.cc.raise_manifest_floors([f], [f])
+        self.assertEqual(raised, [])
+        self.assertIn("cannot be read", left[0]["reason"])
+
+    def test_a_package_npm_overrides_is_left_and_explained(self):
+        self.npm_project()
+        write("package.json", WITH_OVERRIDES)
+        raised, left = self.cc.raise_manifest_floors([finding("lodash"), finding("minimist")], [])
+        # minimist, in the workspace, is still raised.
+        self.assertEqual([c["package"] for c in raised], ["minimist"])
+        self.assertEqual([(c["package"], c["reason"]) for c in left],
+                         [("lodash", "npm overrides also sets its version")])
+        self.assertEqual(read("package.json"), WITH_OVERRIDES)
+
+    def test_lockfile_entries_outside_the_project_are_ignored(self):
+        self.npm_project("web")
+        lock = json.loads(json.dumps(NPM_LOCK))
+        lock["packages"]["../shared"] = {"name": "shared"}
+        lock["packages"]["../shared/node_modules/lodash"] = {"version": "4.18.1"}
+        write("web/package-lock.json", lock)
+        write("shared/package.json", ROOT_PACKAGE)
+        raised, _ = self.cc.raise_manifest_floors([finding("lodash", "web/package-lock.json")],
+                                                  [])
+        self.assertEqual([c["manifest"] for c in raised], [os.path.join("web", "package.json")])
+        self.assertEqual(read("shared/package.json"), ROOT_PACKAGE)
+
+    def test_a_missing_package_manager_puts_everything_back(self):
+        self.npm_project()
+
+        def missing(cmd, cwd=None, **kwargs):
+            raise FileNotFoundError("npm")
+
+        self.cc.subprocess.run.side_effect = missing
+        raised, left = self.cc.raise_manifest_floors([finding("lodash")], [])
+        self.assertEqual(raised, [])
+        self.assertEqual(left[0]["reason"], "the change could not be made")
+        self.assertEqual(read("package.json"), ROOT_PACKAGE)
+
     def test_manifests_the_ai_changed_are_left_alone(self):
         self.npm_project()
         raised, left = self.cc.raise_manifest_floors([finding("lodash")], [],
@@ -417,10 +490,10 @@ class FixPrManifestTest(FixPrTestCase):
         self.assertEqual(self.create([self.lock_finding], set()), PR_URL)
         body = self.body()
         self.assertIn(
-            "Minimum versions raised, so the manifests no longer allow the affected "
-            "versions:\n- package.json (dependencies): left-pad `^1.0.0` to `^1.3.0`, "
+            "Minimum versions raised to the version now locked:\n- package.json (dependencies): left-pad `^1.0.0` to `^1.3.0`, "
             "for GHSA-fres-h000-0001", body)
-        self.assertIn("each direct dependency's minimum version was raised", body)
+        self.assertIn("the minimum versions of the direct dependencies listed below "
+                      "were raised", body)
         self.assertEqual(read("package.json"),
                          ROOT_PACKAGE.replace('"left-pad": "^1.0.0"', '"left-pad": "^1.3.0"'))
         self.assertEqual(self.regen, ["."])
@@ -459,6 +532,34 @@ class FixPrManifestTest(FixPrTestCase):
             "Minimum versions not raised, so these manifests still allow affected versions:\n"
             "- package.json (dependencies): left-pad `^0`: ^0.2.5 would also lower its "
             "maximum version", self.body())
+
+    def test_a_manifest_the_ai_fix_changed_is_not_raised(self):
+        ai_version = ROOT_PACKAGE.replace('"^1.0.0"', '"^1.1.0"')
+        write("package.json", ai_version)  # differs from the checkout, as an AI edit would
+        self.create([self.lock_finding], set())
+        self.assertEqual(read("package.json"), ai_version)
+        self.assertEqual(self.regen, [])
+        self.assertNotIn("Minimum versions raised", self.body())
+
+    def test_a_failed_commit_puts_the_checkout_back(self):
+        fake_git = self.fake_git
+
+        def failing_commit(*args):
+            if "commit" in args:
+                self.git_calls.append(args)
+                return done(returncode=1)
+            return fake_git(*args)
+
+        self.cc.git.side_effect = failing_commit
+        with self.assertRaises(RuntimeError):
+            self.create([self.lock_finding], set())
+        calls = self.git_calls
+        committed = next(i for i, a in enumerate(calls) if "commit" in a)
+        # Unstaged first, so the restore below sees the changed files.
+        self.assertEqual(calls[committed + 1], ("reset", "-q"))
+        self.assertEqual(calls[committed + 2], ("checkout", "-q", "main"))
+        self.assertIn(("checkout", "--", "package-lock.json", "package.json"),
+                      calls[committed:])
 
     def test_a_failed_pull_request_puts_the_checkout_back(self):
         def fail_gh(cmd, cwd=None, **kwargs):
