@@ -197,8 +197,8 @@ class LookupErrorTest(LinearTestCase):
     def test_an_unknown_team_project_state_or_user_fails_naming_the_setting(self):
         for setting, value, table, words in (
             ("LINEAR_TEAM", "NOPE", "teams", "linear-team: no team 'NOPE' found"),
-            ("LINEAR_PROJECT", "Gone", "projects", "linear-project: no project 'Gone' in team SEC found"),
-            ("LINEAR_STATE", "Doing", "states", "linear-state: no state 'Doing' in team SEC found"),
+            ("LINEAR_PROJECT", "Gone", "projects", "linear-project: no project 'Gone' found in team SEC"),
+            ("LINEAR_STATE", "Doing", "states", "linear-state: no state 'Doing' found in team SEC"),
             ("LINEAR_ASSIGNEE", "x@y.test", "users", "linear-assignee: no user 'x@y.test' found"),
         ):
             with self.subTest(setting=setting), mock.patch.dict(os.environ):
@@ -212,7 +212,7 @@ class LookupErrorTest(LinearTestCase):
         fake = FakeLinear(projects=[other] + FakeLinear().projects)
         self.assertEqual(self.send(fake, LINEAR_PROJECT="Security").create_input()["projectId"], PROJECT_ID)
         with mock.patch.dict(os.environ), \
-                self.assertRaisesRegex(RuntimeError, "no project 'Security' in team SEC found"):
+                self.assertRaisesRegex(RuntimeError, "no project 'Security' found in team SEC"):
             self.send(FakeLinear(projects=[other]), LINEAR_PROJECT="Security")
 
     def test_a_label_group_and_a_second_label_from_one_group_are_left_off(self):

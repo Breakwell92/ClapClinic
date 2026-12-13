@@ -1352,10 +1352,10 @@ def linear_nodes(data, field):
 def linear_one(kind, setting, nodes, value, where=""):
     """The single match for value, or a clear error naming the setting."""
     if not nodes:
-        raise RuntimeError(f"{setting}: no {kind} '{value}'{where} found in Linear, or the "
-                           "API key can't see it")
+        raise RuntimeError(f"{setting}: no {kind} '{value}' found {where or 'in Linear'}, "
+                           "or the API key can't see it")
     if len(nodes) > 1:
-        raise RuntimeError(f"{setting}: more than one {kind} matches '{value}'{where}; use its ID")
+        raise RuntimeError(f"{setting}: more than one {kind} matches '{value}'{' ' + where if where else ''}; use its ID")
     return nodes[0]
 
 
@@ -1369,7 +1369,7 @@ def linear_resolve():
         "query($f: TeamFilter) { teams(filter: $f, first: 2) { nodes { id key } } }",
         {"f": match}), "teams")
     team_node = linear_one("team", "linear-team", nodes, team)
-    team_id, in_team = team_node["id"], f" in team {team_node['key']}"
+    team_id, in_team = team_node["id"], f"in team {team_node['key']}"
     found = [f"team {team_node['key']}"]
     fields, warnings = {"teamId": team_id}, []
 
@@ -1427,7 +1427,7 @@ def linear_resolve():
         for name in labels:
             n = usable.get(name.lower())
             if not n:
-                warnings.append(f"linear-labels: no label '{name}'{in_team} or the workspace, "
+                warnings.append(f"linear-labels: no label '{name}' {in_team} or the workspace, "
                                 "so the issue is created without it")
             elif n.get("isGroup"):
                 warnings.append(f"linear-labels: '{name}' is a label group, which can't go on an "
