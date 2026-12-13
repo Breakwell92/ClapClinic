@@ -439,13 +439,17 @@ the [usage counts](#usage-counts) are on.
 
 The notifications show it too. Each one from a run that used AI ends with a
 line such as `AI: 5.7k tokens, about $0.02 (claude-sonnet-5-5)`, summing
-triage and any AI fix ("cost unknown" when a cost is). A message cut to fit a
-channel keeps the line. The webhook gets an `ai_usage` field (`tokens`,
+triage and any AI fix ("cost unknown" when any cost is unknown). A message
+cut to fit a channel keeps the line. On a public repo, a GitHub issue shows
+it to anyone: the model, tokens and estimated cost. The webhook gets an `ai_usage` field (`tokens`,
 `cost_usd`, and the `uses` listed in [Usage counts](#usage-counts)), the
 Google Sheets log gets "AI tokens for this run" and "AI cost for this run
-(USD)" columns, and a fix pull request names what its AI fix used. Set
+(USD)" columns (the run's totals, repeated on each of its rows, so sum one
+row per run), and a fix pull request names what its AI fix used. Set
 `ai-usage-in-notifications: "false"` (in the config file,
-`ai.usage-in-notifications: false`) to leave all of these out.
+`ai.usage-in-notifications: false`) to leave all of these out. Any other
+value also leaves them out, with a warning; in the config file it's an
+error.
 
 ## Fix pull requests
 

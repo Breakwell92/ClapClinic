@@ -266,6 +266,8 @@ EOF
     [ -n "$ai_model" ] && echo "  model: $(yaml_str "$ai_model")"
     echo "  # Let the AI read the code that uses each affected package."
     echo "  # code-context: true"
+    echo "  # End each notification with the run's AI tokens and cost."
+    echo "  # usage-in-notifications: true"
   else
     echo "# ai:"
     echo "#   provider: claude-code     # or anthropic, openai, gemini"

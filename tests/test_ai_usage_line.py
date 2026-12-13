@@ -57,7 +57,7 @@ class LineTest(LineTestCase):
     def test_it_names_each_model_once(self):
         use_ai(self.cc)
         use_ai(self.cc, use="fix", model="claude-opus-5-5")
-        use_ai(self.cc, use="code-context")
+        use_ai(self.cc, use="fix")
         self.assertTrue(self.cc.ai_usage_line().endswith("(claude-sonnet-5-5, claude-opus-5-5)"))
 
     def test_an_unknown_cost_says_so(self):
@@ -73,7 +73,8 @@ class LineTest(LineTestCase):
 
     def test_token_counts_are_short(self):
         for n, text in ((0, "0"), (999, "999"), (1000, "1k"), (5700, "5.7k"), (12_000, "12k"),
-                        (999_949, "999.9k"), (1_000_000, "1M"), (1_250_000, "1.2M")):
+                        (999_949, "999.9k"), (999_950, "1M"), (999_999, "1M"), (1_000_000, "1M"),
+                        (1_250_000, "1.2M")):
             with self.subTest(n):
                 self.assertEqual(self.cc.short_count(n), text)
 
@@ -90,6 +91,30 @@ class LineTest(LineTestCase):
                 self.assertEqual(self.cc.ai_usage_line(), "")
                 self.assertIsNone(self.cc.ai_usage_field())
 
+    def test_any_other_value_turns_it_off_and_warns_once(self):
+        use_ai(self.cc)
+        for value in ("no", "off", "0", "flase"):
+            with self.subTest(value), mock.patch.dict(os.environ,
+                                                      {"AI_USAGE_IN_NOTIFICATIONS": value}):
+                self.cc.AI_USAGE_WARNED.clear()
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(self.cc.ai_usage_line(), "")
+                    self.assertIsNone(self.cc.ai_usage_field())
+                self.assertEqual(out.getvalue().count(
+                    f"::warning::ai-usage-in-notifications is '{value}', not true or false"), 1)
+        for value in ("", "true", " TRUE "):
+            with self.subTest(value), mock.patch.dict(os.environ,
+                                                      {"AI_USAGE_IN_NOTIFICATIONS": value}):
+                self.assertNotEqual(self.cc.ai_usage_line(), "")
+
+    def test_the_webhook_cost_is_rounded(self):
+        # 0.1 + 0.2 is 0.30000000000000004 in floating point.
+        for use, cost in (("triage", 0.1), ("fix", 0.2)):
+            self.cc.record_ai_usage(use, "claude-code", "anthropic", "m", (1, 1, 0, 0), 1.0,
+                                    cost=cost, cost_source="claude-code")
+        self.assertEqual(self.cc.ai_usage_field()["cost_usd"], 0.3)
+
     def test_the_fix_line_counts_only_the_fix(self):
         use_ai(self.cc)
         self.assertEqual(self.cc.ai_usage_line(uses=("fix",), label="AI for this fix"), "")
@@ -101,11 +126,12 @@ class LineTest(LineTestCase):
 class ChannelTest(LineTestCase):
     """Each channel, with AI used (on by default) and with the setting off."""
 
-    def channels(self, ctx=None, **settings):
+    def channels(self, ctx=None, ai=True, **settings):
         """What each channel sends, by name, for one run's AI use."""
         cc = self.load(**settings)
-        use_ai(cc)
-        use_ai(cc, use="fix")
+        if ai:
+            use_ai(cc)
+            use_ai(cc, use="fix")
         ctx = ctx or self.ctx()
         body = cc.notification_body(ctx["findings"], None, PR_URL, "")
         sent = {}
@@ -203,9 +229,20 @@ class ChannelTest(LineTestCase):
         self.assertNotIn("tokens", sent["webhook"]["text"])
         self.assertEqual(sent["sheets"][1][-2:], ["", ""])
 
+    def test_no_ai_leaves_it_out_of_every_channel(self):
+        sent = self.channels(ai=False)
+        for name in ("body", "jira", "linear", "email", "github-issue"):
+            with self.subTest(name):
+                self.assertNotIn("tokens", sent[name])
+        self.assertNotIn("tokens", sent["slack"]["text"])
+        self.assertIsNone(sent["webhook"]["ai_usage"])
+        self.assertEqual(sent["sheets"][1][-2:], ["", ""])
+
     def test_workflow_builder_summary_has_it(self):
         sent = self.channels(SLACK_WEBHOOK_URL=WORKFLOW)
         self.assertTrue(sent["slack"]["summary"].endswith(f"\n\n{LINE}"))
+        sent = self.channels(SLACK_WEBHOOK_URL=WORKFLOW, AI_USAGE_IN_NOTIFICATIONS="false")
+        self.assertNotIn("tokens", sent["slack"]["summary"])
 
 
 class CutTest(LineTestCase):
@@ -226,6 +263,67 @@ class CutTest(LineTestCase):
         self.assertLessEqual(len(text), 400)
         self.assertIn("... truncated", text)
         self.assertTrue(text.endswith(f"\n\n{self.line}"))
+
+    def slack_with_prompt(self, url, limit):
+        """A message whose agent prompt fits the limit only without the line."""
+        self.cc.SLACK_MAX_LENGTH = limit
+        sent = []
+        ctx = dict(self.ctx(), agent_prompt="PROMPT START\n" + "p" * 200 + "\nPROMPT END")
+        os.environ["SLACK_WEBHOOK_URL"] = url
+        with mock.patch.object(self.cc, "post_json", lambda u, p, h=None: sent.append(p)):
+            self.cc.notify_slack("T", "body", ctx)
+        return sent[0]
+
+    def test_slack_keeps_the_prompt_whole_or_points_to_it(self):
+        with mock.patch.dict(os.environ, {"AI_USAGE_IN_NOTIFICATIONS": "false"}):
+            sent = []
+            ctx = dict(self.ctx(), agent_prompt="PROMPT START\n" + "p" * 200 + "\nPROMPT END")
+            with mock.patch.object(self.cc, "post_json", lambda u, p, h=None: sent.append(p)):
+                self.cc.notify_slack("T", "body", ctx)
+            whole = len(sent[0]["text"])
+        # Room for the prompt, but not for the prompt and the line.
+        text = self.slack_with_prompt(CLASSIC, whole + 10)["text"]
+        self.assertNotIn("PROMPT START", text)
+        self.assertIn("too long for this message", text)
+        self.assertTrue(text.endswith(f"\n\n{self.line}"))
+        # With room for both, the prompt is whole.
+        text = self.slack_with_prompt(CLASSIC, whole + len(self.line) + 2)["text"]
+        self.assertIn("PROMPT END", text)
+        self.assertTrue(text.endswith(f"\n\n{self.line}"))
+
+    def test_a_cut_workflow_builder_summary_keeps_it(self):
+        self.cc.SLACK_MAX_LENGTH = 400
+        sent = []
+        os.environ["SLACK_WEBHOOK_URL"] = WORKFLOW
+        with mock.patch.object(self.cc, "post_json", lambda u, p, h=None: sent.append(p)):
+            self.cc.notify_slack("T", "body", self.ctx(self.many))
+        summary = sent[0]["summary"]
+        self.assertLessEqual(len(summary), 400)
+        self.assertIn("... truncated", summary)
+        self.assertTrue(summary.endswith(f"\n\n{self.line}"))
+
+    def test_issue_prompt_is_whole_or_a_pointer(self):
+        prompt = "PROMPT START\n" + "p" * 200 + "\nPROMPT END"
+        ctx = dict(self.ctx(), agent_prompt=prompt)
+        with mock.patch.dict(os.environ, {"AI_USAGE_IN_NOTIFICATIONS": "false"}):
+            whole = len(self.cc.issue_body(ctx, 10_000))
+        body = self.cc.issue_body(ctx, whole + 10)
+        self.assertNotIn("PROMPT START", body)
+        self.assertIn("too long for this message", body)
+        self.assertTrue(body.endswith(f"\n\n{self.line}"))
+        body = self.cc.issue_body(ctx, whole + len(self.line) + 2)
+        self.assertIn(prompt, body)
+        self.assertTrue(body.endswith(f"\n\n{self.line}"))
+
+    def test_a_limit_too_small_for_the_line_leaves_it_out(self):
+        for limit in (20, 2 * len(self.line) + 3):
+            with self.subTest(limit):
+                body = self.cc.issue_body(self.ctx(self.many), limit)
+                self.assertLessEqual(len(body), limit)
+                self.assertNotIn("tokens", body)
+                self.assertLessEqual(len(self.cc.with_ai_line("x" * 500, limit)), limit)
+        body = self.cc.issue_body(self.ctx(self.many), 2 * len(self.line) + 4)
+        self.assertTrue(body.endswith(self.line))
 
     def test_issues(self):
         for limit in (300, 1000):
@@ -249,10 +347,13 @@ class CutTest(LineTestCase):
         self.assertTrue(sent[0].endswith(f"\n\n{self.line}\n\n@copilot"))
 
     def test_without_ai_a_cut_is_unchanged(self):
+        # What issue_body made before DEV-220, step by step.
         cc = self.load()
-        self.assertEqual(cc.issue_body(self.ctx(self.many), 300),
-                         cc.fit(cc.issue_body(self.ctx(self.many), 300), 300))
-        self.assertLessEqual(len(cc.issue_body(self.ctx(self.many), 300)), 300)
+        ctx = self.ctx(self.many)
+        args = (ctx["findings"], None, PR_URL, "")
+        rest = len(cc.issue_overview(*args, prompt_fits=False, list_room=0))
+        before = cc.fit(cc.issue_overview(*args, prompt_fits=False, list_room=300 - rest), 300)
+        self.assertEqual(cc.issue_body(ctx, 300), before)
 
 
 class FixPrLineTest(FixPrTestCase):
