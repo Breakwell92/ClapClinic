@@ -211,6 +211,8 @@ def fixed_list(api, text, count):
             else:
                 sha, files, _ = pin(api, name, info["default_branch"])
         except SelectError as e:
+            if "rate limit is used up" in str(e):
+                raise
             skipped.append({"repo": name, "reason": str(e)})
             continue
         if info.get("private"):

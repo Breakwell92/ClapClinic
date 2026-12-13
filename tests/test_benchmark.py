@@ -277,6 +277,12 @@ class FixedListTest(unittest.TestCase):
         self.assertFalse(any("/branches/" in u and "py/r1" in u for u in fake.requests))
         self.assertEqual(skipped[0]["repo"], "nope/x")
 
+    def test_a_used_up_limit_stops_a_fixed_list_too(self):
+        fake = FakeGitHub(table(), failures={"/repos/go/r2": [
+            http_error(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "9000"})]})
+        with self.assertRaisesRegex(sel.SelectError, "used up"):
+            sel.fixed_list(api(fake), "go/r1 go/r2 go/r3", 5)
+
     def test_private_repos_are_refused_and_count_cuts_the_list(self):
         repos = table()
         repos["go/r1"]["private"] = True
