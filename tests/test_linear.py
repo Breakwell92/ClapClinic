@@ -34,12 +34,17 @@ class FakeLinear:
     def __init__(self, **overrides):
         self.calls = []
         self.teams = [{"id": TEAM_ID, "key": "SEC"}]
-        self.projects = [{"id": PROJECT_ID, "name": "Security"}]
+        self.projects = [{"id": PROJECT_ID, "name": "Security", "teams": {"nodes": [{"id": TEAM_ID}]}}]
         self.states = [{"id": STATE_ID, "name": "Triage"}]
         self.users = [{"id": USER_ID, "name": "Dev Person"}]
         self.labels = [{"id": "L1", "name": "security", "team": None},
                        {"id": "L2", "name": "deps", "team": {"id": TEAM_ID}},
-                       {"id": "L3", "name": "other-team", "team": {"id": OTHER_TEAM}}]
+                       {"id": "L3", "name": "other-team", "team": {"id": OTHER_TEAM}},
+                       {"id": "G1", "name": "severity", "isGroup": True, "team": None},
+                       {"id": "C1", "name": "sev-high", "team": None,
+                        "parent": {"id": "G1", "name": "severity"}},
+                       {"id": "C2", "name": "sev-low", "team": None,
+                        "parent": {"id": "G1", "name": "severity"}}]
         self.created = {"success": True, "issue": {"identifier": "SEC-42",
                                                    "url": "https://linear.app/x/issue/SEC-42"}}
         self.__dict__.update(overrides)
@@ -192,21 +197,44 @@ class LookupErrorTest(LinearTestCase):
     def test_an_unknown_team_project_state_or_user_fails_naming_the_setting(self):
         for setting, value, table, words in (
             ("LINEAR_TEAM", "NOPE", "teams", "linear-team: no team 'NOPE' found"),
-            ("LINEAR_PROJECT", "Gone", "projects", "linear-project: no project 'Gone' found"),
-            ("LINEAR_STATE", "Doing", "states", "linear-state: no state in team SEC 'Doing' found"),
+            ("LINEAR_PROJECT", "Gone", "projects", "linear-project: no project 'Gone' in team SEC found"),
+            ("LINEAR_STATE", "Doing", "states", "linear-state: no state 'Doing' in team SEC found"),
             ("LINEAR_ASSIGNEE", "x@y.test", "users", "linear-assignee: no user 'x@y.test' found"),
         ):
-            with self.subTest(setting=setting):
+            with self.subTest(setting=setting), mock.patch.dict(os.environ):
                 fake = FakeLinear(**{table: []})
                 with self.assertRaisesRegex(RuntimeError, words):
                     self.send(fake, **{setting: value})
                 self.assertNotIn("issueCreate", fake.queries())
-                del os.environ[setting]
-                os.environ["LINEAR_TEAM"] = "sec"
+
+    def test_a_project_the_team_is_not_in_does_not_count(self):
+        other = {"id": "p2", "name": "Security", "teams": {"nodes": [{"id": OTHER_TEAM}]}}
+        fake = FakeLinear(projects=[other] + FakeLinear().projects)
+        self.assertEqual(self.send(fake, LINEAR_PROJECT="Security").create_input()["projectId"], PROJECT_ID)
+        with mock.patch.dict(os.environ), \
+                self.assertRaisesRegex(RuntimeError, "no project 'Security' in team SEC found"):
+            self.send(FakeLinear(projects=[other]), LINEAR_PROJECT="Security")
+
+    def test_a_label_group_and_a_second_label_from_one_group_are_left_off(self):
+        fake = self.send(LINEAR_LABELS="severity,sev-high,sev-low,security,Security")
+        self.assertEqual(fake.create_input()["labelIds"], ["C1", "L1"])
+        warnings = [l for l in self.out.splitlines() if l.startswith("::warning::")]
+        self.assertEqual(len(warnings), 2)
+        self.assertIn("'severity' is a label group, which can't go on an issue", warnings[0])
+        self.assertIn("'sev-low' and 'sev-high' are both in the group 'severity', which allows one; "
+                      "'sev-low' is left off", warnings[1])
+
+    def test_an_odd_answer_is_a_clear_error(self):
+        with self.assertRaisesRegex(RuntimeError, "Linear's answer has no teams list"):
+            self.send(lambda url, payload, headers=None: {"data": None})
+        with self.assertRaisesRegex(RuntimeError, "Linear's answer has no teams list"):
+            self.send(lambda url, payload, headers=None: {"data": {"teams": None}})
 
     def test_two_projects_with_the_name_ask_for_the_id(self):
-        fake = FakeLinear(projects=[{"id": "a", "name": "Sec"}, {"id": "b", "name": "SEC"}])
-        with self.assertRaisesRegex(RuntimeError, "linear-project: more than one project matches 'sec'; use its ID"):
+        teams = {"nodes": [{"id": TEAM_ID}]}
+        fake = FakeLinear(projects=[{"id": "a", "name": "Sec", "teams": teams},
+                                    {"id": "b", "name": "SEC", "teams": teams}])
+        with self.assertRaisesRegex(RuntimeError, "linear-project: more than one project matches 'sec' in team SEC; use its ID"):
             self.send(fake, LINEAR_PROJECT="sec")
 
 

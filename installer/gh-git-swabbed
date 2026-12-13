@@ -84,7 +84,6 @@ for channel in ${chosen[@]+"${chosen[@]}"}; do
     linear)
       inputs+=('linear-api-key: ${{ secrets.SWAB_LINEAR_API_KEY }}')
       linear_team=$(ask "Linear team key" "SEC")
-      [ -n "$linear_team" ] || die "Linear needs a team key."
       linear_project=$(ask "Linear project (optional, Enter to skip)")
       secrets+=("SWAB_LINEAR_API_KEY")
       ;;

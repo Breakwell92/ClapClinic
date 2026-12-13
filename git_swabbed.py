@@ -1341,13 +1341,21 @@ def linear_error(text):
     return f"Linear: {text[:500]}"
 
 
-def linear_one(kind, setting, nodes, value):
+def linear_nodes(data, field):
+    """data[field]["nodes"], or a clear error if Linear answered oddly."""
+    try:
+        return list(data[field]["nodes"])
+    except (KeyError, TypeError):
+        raise RuntimeError(f"Linear's answer has no {field} list: {json.dumps(data)[:200]}") from None
+
+
+def linear_one(kind, setting, nodes, value, where=""):
     """The single match for value, or a clear error naming the setting."""
     if not nodes:
-        raise RuntimeError(f"{setting}: no {kind} '{value}' found in Linear, or the API key "
-                           "can't see it")
+        raise RuntimeError(f"{setting}: no {kind} '{value}'{where} found in Linear, or the "
+                           "API key can't see it")
     if len(nodes) > 1:
-        raise RuntimeError(f"{setting}: more than one {kind} matches '{value}'; use its ID")
+        raise RuntimeError(f"{setting}: more than one {kind} matches '{value}'{where}; use its ID")
     return nodes[0]
 
 
@@ -1357,61 +1365,85 @@ def linear_resolve():
     title and description, a description of what was found, warnings)."""
     team = env("LINEAR_TEAM")
     match = {"id": {"eq": team}} if UUID.match(team) else {"key": {"eqIgnoreCase": team}}
-    nodes = linear_query(
+    nodes = linear_nodes(linear_query(
         "query($f: TeamFilter) { teams(filter: $f, first: 2) { nodes { id key } } }",
-        {"f": match})["teams"]["nodes"]
+        {"f": match}), "teams")
     team_node = linear_one("team", "linear-team", nodes, team)
+    team_id, in_team = team_node["id"], f" in team {team_node['key']}"
     found = [f"team {team_node['key']}"]
-    fields, warnings = {"teamId": team_node["id"]}, []
+    fields, warnings = {"teamId": team_id}, []
 
     project = env("LINEAR_PROJECT")
     if project:
         match = {"id": {"eq": project}} if UUID.match(project) else {"name": {"eqIgnoreCase": project}}
-        nodes = linear_query(
-            "query($f: ProjectFilter) { projects(filter: $f, first: 2) { nodes { id name } } }",
-            {"f": match})["projects"]["nodes"]
-        fields["projectId"] = linear_one("project", "linear-project", nodes, project)["id"]
-        found.append(f"project {nodes[0]['name']}")
+        nodes = linear_nodes(linear_query(
+            "query($f: ProjectFilter) { projects(filter: $f, first: 50) "
+            "{ nodes { id name teams { nodes { id } } } } }",
+            {"f": match}), "projects")
+        # Only a project the team is part of can hold its issues; another
+        # team's project of the same name doesn't count.
+        nodes = [n for n in nodes
+                 if any(t.get("id") == team_id for t in (n.get("teams") or {}).get("nodes") or [])]
+        node = linear_one("project", "linear-project", nodes, project, in_team)
+        fields["projectId"] = node["id"]
+        found.append(f"project {node['name']}")
 
     state = env("LINEAR_STATE")
     if state:
-        nodes = linear_query(
+        nodes = linear_nodes(linear_query(
             "query($f: WorkflowStateFilter) { workflowStates(filter: $f, first: 2) "
             "{ nodes { id name } } }",
-            {"f": {"team": {"id": {"eq": team_node["id"]}}, "name": {"eqIgnoreCase": state}}},
-        )["workflowStates"]["nodes"]
-        fields["stateId"] = linear_one(f"state in team {team_node['key']}", "linear-state",
-                                       nodes, state)["id"]
-        found.append(f"state {nodes[0]['name']}")
+            {"f": {"team": {"id": {"eq": team_id}}, "name": {"eqIgnoreCase": state}}},
+        ), "workflowStates")
+        node = linear_one("state", "linear-state", nodes, state, in_team)
+        fields["stateId"] = node["id"]
+        found.append(f"state {node['name']}")
 
     assignee = env("LINEAR_ASSIGNEE")
     if assignee:
         match = ({"id": {"eq": assignee}} if UUID.match(assignee)
                  else {"email": {"eqIgnoreCase": assignee}})
-        nodes = linear_query(
+        nodes = linear_nodes(linear_query(
             "query($f: UserFilter) { users(filter: $f, first: 2) { nodes { id name } } }",
-            {"f": match})["users"]["nodes"]
-        fields["assigneeId"] = linear_one("user", "linear-assignee", nodes, assignee)["id"]
-        found.append(f"assignee {nodes[0]['name']}")
+            {"f": match}), "users")
+        node = linear_one("user", "linear-assignee", nodes, assignee)
+        fields["assigneeId"] = node["id"]
+        found.append(f"assignee {node['name']}")
 
     labels = csv("LINEAR_LABELS")
     if labels:
-        nodes = linear_query(
+        nodes = linear_nodes(linear_query(
             "query($f: IssueLabelFilter) { issueLabels(filter: $f, first: 250) "
-            "{ nodes { id name team { id } } } }",
+            "{ nodes { id name isGroup team { id } parent { id name } } } }",
             {"f": {"or": [{"name": {"eqIgnoreCase": name}} for name in labels]}},
-        )["issueLabels"]["nodes"]
-        # Workspace labels (no team) and the team's own can go on its issues.
-        usable = {n["name"].lower(): n["id"] for n in nodes
-                  if not n.get("team") or n["team"].get("id") == team_node["id"]}
-        ids = []
+        ), "issueLabels")
+        # The workspace's labels (no team) and the team's own can go on its
+        # issues; a parent team's labels aren't looked for.
+        usable = {}
+        for n in nodes:
+            if not n.get("team") or n["team"].get("id") == team_id:
+                usable.setdefault(n["name"].lower(), n)
+        ids, groups = [], {}
         for name in labels:
-            if name.lower() in usable:
-                if usable[name.lower()] not in ids:
-                    ids.append(usable[name.lower()])
+            n = usable.get(name.lower())
+            if not n:
+                warnings.append(f"linear-labels: no label '{name}'{in_team} or the workspace, "
+                                "so the issue is created without it")
+            elif n.get("isGroup"):
+                warnings.append(f"linear-labels: '{name}' is a label group, which can't go on an "
+                                "issue; name one of its labels instead")
+            elif n["id"] in ids:
+                continue
+            elif (n.get("parent") or {}).get("id") in groups:
+                # Linear allows one label from each group.
+                parent = n["parent"]
+                warnings.append(f"linear-labels: '{name}' and '{groups[parent['id']]}' are both in "
+                                f"the group '{parent.get('name')}', which allows one; "
+                                f"'{name}' is left off")
             else:
-                warnings.append(f"linear-labels: no label '{name}' in team {team_node['key']} "
-                                "or the workspace, so the issue is created without it")
+                ids.append(n["id"])
+                if n.get("parent"):
+                    groups[n["parent"]["id"]] = name
         if ids:
             fields["labelIds"] = ids
             found.append(f"{len(ids)} label{'' if len(ids) == 1 else 's'}")

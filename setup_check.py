@@ -6,7 +6,8 @@ opens nothing, writes nothing and saves no cache (action.yml skips the
 scan and cache steps). Secrets are only ever reported as present or missing.
 
 "live" also confirms each credential with calls that only read: Jira's
-/myself, Linear's team (and project, state, assignee and labels), an SMTP log-in with nothing sent, the Google Sheet's title, the AI
+/myself, Linear's team (and project, state, assignee and labels), an SMTP
+log-in with nothing sent, the Google Sheet's title, the AI
 provider's model list. For GitHub write access it sends an empty request
 (to create an issue, a pull request, a branch or a code scanning upload):
 GitHub answers 403 when the token may not, and 422 (the request is

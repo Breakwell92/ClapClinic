@@ -260,12 +260,13 @@ inputs:
     description: Key (for example SEC) or ID of the Linear team to create the issue in.
     default: ""
   linear-project:
-    description: Optional. Name or ID of a Linear project to add the issue to.
+    description: Optional. Name or ID of a Linear project the team is part of.
     default: ""
   linear-labels:
     description: >
-      Optional. Label names, comma separated, from the team or the workspace.
-      A label that isn't found is warned about and left off.
+      Optional. Label names, comma separated, from the team or the workspace
+      (not a parent team's). A label that isn't found, a label group, or a
+      second label from one group is warned about and left off.
     default: ""
   linear-assignee:
     description: Optional. Email or ID of the Linear user to assign the issue to.

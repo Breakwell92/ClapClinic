@@ -501,8 +501,8 @@ is), the AI triage and, with `agent-prompt`, the agent prompt.
 |---|---|---|
 | `linear-api-key` | input only | Required. A personal API key or OAuth token, from a secret. |
 | `linear-team` | `linear.team` | Required. The team's key (`SEC`) or ID. |
-| `linear-project` | `linear.project` | A project name or ID to add the issue to. |
-| `linear-labels` | `linear.labels` | Label names from the team or the workspace. One that isn't found is warned about and left off. |
+| `linear-project` | `linear.project` | The name or ID of a project the team is part of. |
+| `linear-labels` | `linear.labels` | Label names from the team or the workspace (not a parent team's). One that isn't found, a label group, or a second label from one group is warned about and left off. |
 | `linear-assignee` | `linear.assignee` | A user's email or ID. |
 | `linear-state` | `linear.state` | A workflow state name, such as `Triage` or `Todo`. Default: the team's default state. |
 | `linear-priority` | `linear.priority` | `auto` (the default) sets it from the worst severity in the run: malware and critical Urgent, high High, moderate Medium, low or unknown Low. `none` leaves it unset; `0` to `4` sets that priority. |
