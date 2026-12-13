@@ -2233,8 +2233,9 @@ def write_results(findings, packages, baseline):
     results = {
         "repository": REPO,
         "baseline": baseline,
-        # Every lockfile or image the scanner read, with or without advisories.
-        "lockfiles": sorted(packages) if packages else [],
+        # The lockfiles and images with at least one advisory: osv-scanner's
+        # report leaves out sources with none.
+        "lockfiles_with_advisories": sorted(packages) if packages else [],
         # One per advisory and lockfile, as notifications list them.
         "advisories": len(findings),
         # Each advisory once, however many lockfiles it is found in.
@@ -2545,7 +2546,10 @@ def main():
             print(f"::warning::Could not save the package snapshot: {e}")
     set_output("findings-count", len(findings))
     if not findings:
-        write_results(findings, packages, baseline)
+        try:
+            write_results(findings, packages, baseline)
+        except Exception as e:
+            print(f"::warning::Could not write the results file: {e}")
         if baseline:
             print(f"No advisories affect {REPO} that were not already reported.")
         else:

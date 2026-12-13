@@ -19,13 +19,28 @@ import statistics
 import sys
 import time
 
+from select_repos import LOCKFILES, SKIP_DIRS
+
 SEVERITIES = ("malicious", "critical", "high", "moderate", "low", "unknown")
-CSV_FIELDS = ["repo", "sha", "language", "stars", "status", "seconds", "lockfiles", "advisories",
+CSV_FIELDS = ["repo", "sha", "language", "stars", "status", "seconds", "lockfiles",
+              "lockfiles_with_advisories", "advisories",
               "distinct_advisories", *SEVERITIES, "known_exploited", "with_fix", "packages", "error"]
-CAVEAT = ("These counts show how much GitSwabbed flags in each repo's committed lockfiles, "
-          "every current advisory whatever its age. They are not a measure of accuracy: "
-          "they don't say whether each advisory affects the code as used, or whether "
-          "anything was missed.")
+CAVEAT = ("These counts show how much GitSwabbed flags in each repo's lockfiles and "
+          "manifests, every current advisory whatever its age. osv-scanner resolves Maven "
+          "dependencies from pom.xml files, transitive ones included, and follows a repo's own "
+          "osv-scanner.toml ignores; a lockfile it can't read counts as clean. The counts are "
+          "not a measure of accuracy: they don't say whether each advisory affects the code "
+          "as used, or whether anything was missed.")
+
+
+def count_lockfiles(folder):
+    """The lockfiles and manifests in a checkout, by the names osv-scanner
+    reads, leaving out dependency folders such as node_modules."""
+    found = 0
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and d != ".git"]
+        found += sum(1 for name in files if name in LOCKFILES)
+    return found
 
 
 def record(env):
@@ -36,9 +51,12 @@ def record(env):
     SCAN            the scan step's outcome
     RESULTS_FILE    GitSwabbed's results-file output (empty if the scan failed)
     STARTED         Unix time the scan started (empty if it never did)
+    TARGET          the checkout, whose lockfiles are counted
     OUT             where to write the result
     """
     result = {"repo": env.get("REPO", ""), "sha": env.get("SHA", "")}
+    if env.get("TARGET") and os.path.isdir(env["TARGET"]):
+        result["lockfiles"] = count_lockfiles(env["TARGET"])
     started = env.get("STARTED") or ""
     if started.isdigit():
         result["seconds"] = max(int(time.time()) - int(started), 0)
@@ -52,6 +70,10 @@ def record(env):
                 result.update(status="ok", results=json.load(f))
         except (OSError, ValueError) as e:
             result.update(status="failed", error=f"no results file: {e}")
+        else:
+            if not result.get("lockfiles"):
+                # Nothing was scanned, so it must not count as clean.
+                result.update(status="failed", error="no lockfile found in the checkout")
     with open(env["OUT"], "w") as f:
         json.dump(result, f)
     print(f"{result['repo']}: {result['status']}" + (f" ({result['error']})" if "error" in result else ""))
@@ -79,7 +101,7 @@ def rows(repos, found):
         row = {"repo": repo["repo"], "sha": repo["sha"], "language": repo.get("language", ""),
                "stars": repo.get("stars", ""), "seconds": "", "error": ""}
         if item is None:
-            row.update(status="failed", error="no result (the job was cancelled or timed out)")
+            row.update(status="failed", error="no result (the job was cancelled, timed out or couldn't record it)")
         elif item.get("sha") and item["sha"] != repo["sha"]:
             row.update(status="failed", error=f"scanned {item['sha']}, not the chosen commit")
         else:
@@ -87,7 +109,9 @@ def rows(repos, found):
                        error=item.get("error", ""))
         res = (item or {}).get("results") if row["status"] == "ok" else None
         if res:
-            row.update(lockfiles=len(res.get("lockfiles") or []), advisories=res.get("advisories", 0),
+            row.update(lockfiles=item.get("lockfiles", 0),
+                       lockfiles_with_advisories=len(res.get("lockfiles_with_advisories") or []),
+                       advisories=res.get("advisories", 0),
                        distinct_advisories=res.get("distinct_advisories", res.get("advisories", 0)),
                        known_exploited=res.get("known_exploited", 0), with_fix=res.get("with_fix", 0),
                        packages=res.get("packages", 0),
@@ -137,7 +161,7 @@ def markdown(table, total, meta):
         f"median {number(total['median_per_repo'])} a repo): "
         + ", ".join(f"{sev[s]} {s}" for s in SEVERITIES if sev[s]) + "."
         + f" {total['known_exploited']} actively exploited; {total['with_fix']} have a fixed version."
-        + f" {total['lockfiles']} lockfiles read.",
+        + f" {total['lockfiles']} lockfiles and manifests in the checkouts.",
     ]
     if total["by_ecosystem"]:
         lines += ["", "By ecosystem: " + ", ".join(f"{e} {n}" for e, n in total["by_ecosystem"].items()) + "."]

@@ -25,7 +25,6 @@ Configured through environment variables:
   GITHUB_API_URL  the API address (default https://api.github.com)
 """
 import json
-import math
 import os
 import re
 import sys
@@ -97,9 +96,14 @@ class Api:
                 with self.opener(request, timeout=60) as response:
                     return json.loads(response.read().decode())
             except urllib.error.HTTPError as e:
-                wait = self.retry_wait(e, attempt)
+                try:
+                    body = e.read().decode(errors="replace")
+                except Exception:
+                    body = ""
+                wait = self.retry_wait(e, attempt, body)
                 if wait is None or attempt == RETRIES:
-                    raise SelectError(f"GET {path} failed: HTTP {e.code} {e.reason}") from None
+                    raise SelectError(f"GET {path} failed: HTTP {e.code} {e.reason}"
+                                      + self.limit_note(e)) from None
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 if attempt == RETRIES:
                     raise SelectError(f"GET {path} failed: {e}") from None
@@ -114,21 +118,40 @@ class Api:
                 self.sleep(SEARCH_INTERVAL - gap)
         self.last_search = self.clock()
 
-    def retry_wait(self, error, attempt):
-        """Seconds to wait before retrying, or None when a retry can't help."""
+    def retry_wait(self, error, attempt, body=""):
+        """Seconds to wait before retrying, or None when a retry can't help.
+
+        A secondary rate limit is a 403 or 429 with Retry-After, or one whose
+        message says so; GitHub asks for at least a minute's wait when there
+        is no Retry-After. The primary limit (X-RateLimit-Remaining 0) is
+        waited for only when it resets within 5 minutes: the job would
+        otherwise sit until its timeout."""
         headers = error.headers or {}
-        limited = error.code == 429 or (
-            error.code == 403 and (headers.get("Retry-After") or headers.get("X-RateLimit-Remaining") == "0"))
-        if limited:
-            if headers.get("Retry-After"):
-                return min(int(headers["Retry-After"]), 300)
-            reset = headers.get("X-RateLimit-Reset")
-            if reset:
-                return min(max(int(reset) - int(self.now()), 1) + 1, 300)
-            return 60
+        if error.code in (403, 429) and headers.get("X-RateLimit-Remaining") == "0":
+            reset = self.reset_in(error)
+            return reset if reset is not None and reset <= 300 else None
+        if error.code == 429 or (error.code == 403 and (
+                headers.get("Retry-After") or "rate limit" in body.lower())):
+            try:
+                return min(max(int(headers.get("Retry-After") or 60), 1), 300)
+            except ValueError:  # an HTTP date
+                return 60
         if error.code >= 500:
             return 5 * 2 ** attempt
         return None
+
+    def reset_in(self, error):
+        try:
+            return max(int((error.headers or {}).get("X-RateLimit-Reset")) - int(self.now()), 1) + 1
+        except (TypeError, ValueError):
+            return None
+
+    def limit_note(self, error):
+        if (error.headers or {}).get("X-RateLimit-Remaining") != "0":
+            return ""
+        reset = self.reset_in(error)
+        return (" (the API rate limit is used up" + (f" for another {reset // 60 + 1} minutes" if reset else "")
+                + "; pick fewer repos or try later)")
 
 
 def search_query(language, min_stars, pushed_since):
@@ -177,7 +200,9 @@ def parse_repos(text):
 
 def fixed_list(api, text, count):
     chosen, skipped = [], []
-    for name, sha in parse_repos(text)[:count]:
+    repos = parse_repos(text)
+    skipped += [{"repo": name, "reason": f"beyond count ({count})"} for name, _ in repos[count:]]
+    for name, sha in repos[:count]:
         try:
             info = api.get(f"/repos/{name}")
             if sha:
@@ -200,54 +225,70 @@ def record(info, sha, files):
             "stars": info.get("stargazers_count", 0), "lockfiles": len(files)}
 
 
+def language_picks(api, language, min_stars, pushed_since, seen, skipped):
+    """Yields one language's repos that commit a lockfile, most stars first,
+    searching and pinning only as far as needed."""
+    query = search_query(language, min_stars, pushed_since)
+    looked, page = 0, 1
+    while looked < SEARCH_DEPTH:
+        items = api.get("/search/repositories", {
+            "q": query, "sort": "stars", "order": "desc",
+            "per_page": SEARCH_PAGE, "page": page}, search=True).get("items") or []
+        if not items:
+            return
+        for info in items:
+            if looked >= SEARCH_DEPTH:
+                return
+            looked += 1
+            name = info.get("full_name") or ""
+            if name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            if not NAME.match(name) or info.get("fork") or info.get("archived") or info.get("private"):
+                continue
+            try:
+                sha, files, truncated = pin(api, name, info["default_branch"])
+            except SelectError as e:
+                if "rate limit is used up" in str(e):
+                    raise
+                skipped.append({"repo": name, "reason": str(e)})
+                continue
+            if not files:
+                skipped.append({"repo": name, "reason": "no lockfile found"
+                                + (" (file list truncated)" if truncated else "")})
+                continue
+            yield record(info, sha, files)
+        page += 1
+
+
 def searched_list(api, languages, count, min_stars, pushed_since):
-    """An even share of count from each language, most stars first, skipping
-    repos without a lockfile and any already picked for another language."""
+    """count repos spread evenly across languages: one from each language in
+    turn, most stars first, skipping repos without a lockfile and any already
+    picked for another language. A language that runs out leaves its turns to
+    the others. Languages are only searched as far as their turn comes, so
+    with fewer repos than languages the later languages are not searched."""
     unique = {}
     for lang in languages:
         unique.setdefault(lang.strip().lower(), lang.strip())
     languages = [lang for lang in unique.values() if lang]
-    share = math.ceil(count / len(languages))
-    picked, skipped, seen = {}, [], set()
-    for language in languages:
-        picked[language] = []
-        query = search_query(language, min_stars, pushed_since)
-        page, looked = 1, 0
-        while len(picked[language]) < share and looked < SEARCH_DEPTH:
-            items = api.get("/search/repositories", {
-                "q": query, "sort": "stars", "order": "desc",
-                "per_page": SEARCH_PAGE, "page": page}, search=True).get("items") or []
-            if not items:
-                break
-            for info in items:
-                if len(picked[language]) >= share or looked >= SEARCH_DEPTH:
-                    break
-                looked += 1
-                name = info.get("full_name") or ""
-                if name.lower() in seen:
-                    continue
-                seen.add(name.lower())
-                if not NAME.match(name) or info.get("fork") or info.get("archived") or info.get("private"):
-                    continue
-                try:
-                    sha, files, truncated = pin(api, name, info["default_branch"])
-                except SelectError as e:
-                    skipped.append({"repo": name, "reason": str(e)})
-                    continue
-                if not files:
-                    skipped.append({"repo": name, "reason": "no lockfile found"
-                                    + (" (file list truncated)" if truncated else "")})
-                    continue
-                picked[language].append(record(info, sha, files))
-            page += 1
-    # Round-robin across languages, so cutting to count keeps the spread.
+    skipped, seen = [], set()
+    live = {lang: language_picks(api, lang, min_stars, pushed_since, seen, skipped) for lang in languages}
+    given = {lang: 0 for lang in languages}
     chosen = []
-    for rank in range(share):
-        for language in languages:
-            if rank < len(picked[language]):
-                chosen.append(picked[language][rank])
-    short = {lang: len(picked[lang]) for lang in languages if len(picked[lang]) < share}
-    return chosen[:count], skipped, short
+    while live and len(chosen) < count:
+        for language in list(live):
+            if len(chosen) >= count:
+                break
+            pick = next(live[language], None)
+            if pick is None:
+                del live[language]
+                continue
+            given[language] += 1
+            chosen.append(pick)
+    # A language leaves live only when it was asked for one more and had
+    # none: these ran out, with how many they gave.
+    short = {lang: given[lang] for lang in languages if lang not in live}
+    return chosen, skipped, short
 
 
 def summary(chosen, skipped, short, fixed):
@@ -255,7 +296,7 @@ def summary(chosen, skipped, short, fixed):
     lines.append("From the given list." if fixed else
                  "Most-starred public repos per language that commit a lockfile.")
     if short:
-        lines += ["", "Languages with fewer repos than their share: "
+        lines += ["", "Languages that ran out of repos with a lockfile (their share went to the others): "
                   + ", ".join(f"{lang} ({n})" for lang, n in short.items())]
     lines += ["", "| Repo | Language | Stars | Lockfiles | Commit |", "| -- | -- | --: | --: | -- |"]
     lines += [f"| {r['repo']} | {r['language']} | {r['stars']} | {r['lockfiles']} | `{r['sha'][:12]}` |"

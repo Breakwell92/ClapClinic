@@ -39,8 +39,9 @@ class Response(io.BytesIO):
         return False
 
 
-def http_error(code, headers=None):
-    return urllib.error.HTTPError("https://api.github.test/x", code, "err", headers or {}, None)
+def http_error(code, headers=None, body=None):
+    return urllib.error.HTTPError("https://api.github.test/x", code, "err", headers or {},
+                                  io.BytesIO(body.encode()) if body else None)
 
 
 class FakeGitHub:
@@ -154,6 +155,29 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(api(fake, clock).get("/repos/o/a")["full_name"], "o/a")
         self.assertEqual(clock.sleeps, [31, 7, 300])
 
+    def test_secondary_limits_without_headers_and_date_retry_after_wait_a_minute(self):
+        fake = FakeGitHub({"o/a": {}}, failures={"/repos/o/a": [
+            http_error(403, body='{"message": "You have exceeded a secondary rate limit."}'),
+            http_error(429, {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})]})
+        clock = Clock()
+        self.assertEqual(api(fake, clock).get("/repos/o/a")["full_name"], "o/a")
+        self.assertEqual(clock.sleeps, [60, 60])
+
+    def test_a_used_up_limit_that_resets_later_fails_at_once(self):
+        fake = FakeGitHub({"o/a": {}}, failures={"/repos/o/a": [
+            http_error(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "6000"})]})
+        clock = Clock()
+        with self.assertRaisesRegex(sel.SelectError, "rate limit is used up for another 17 minutes"):
+            api(fake, clock).get("/repos/o/a")
+        self.assertEqual(clock.sleeps, [])
+
+    def test_a_used_up_limit_stops_the_search_rather_than_skipping_repos(self):
+        repos = table()
+        fake = FakeGitHub(repos, failures={"/repos/go/r2/branches/main": [
+            http_error(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "9000"})]})
+        with self.assertRaisesRegex(sel.SelectError, "used up"):
+            sel.searched_list(api(fake), ["Go"], 3, 1, "d")
+
     def test_server_errors_back_off_then_give_up(self):
         fake = FakeGitHub({"o/a": {}}, failures={"/repos/o/a": [http_error(502) for _ in range(9)]})
         clock = Clock()
@@ -202,6 +226,17 @@ class SearchTest(unittest.TestCase):
         chosen, _, _ = sel.searched_list(api(fake), ["Python", "Go"], 4, 10, "d")
         self.assertEqual([r["repo"] for r in chosen], ["py/r0", "go/r1", "py/r3", "go/r2"])
 
+    def test_fewer_repos_than_languages_searches_only_the_first(self):
+        fake = FakeGitHub(table())
+        chosen, _, _ = sel.searched_list(api(fake), ["Go", "Python", "Ruby"], 2, 10, "d")
+        self.assertEqual([r["repo"] for r in chosen], ["go/r1", "py/r0"])
+        self.assertFalse(any("Ruby" in u for u in fake.requests))
+
+    def test_a_language_that_runs_out_leaves_its_turns_to_the_others(self):
+        chosen, _, short = sel.searched_list(api(FakeGitHub(table())), ["Ruby", "Go"], 4, 10, "d")
+        self.assertEqual([r["repo"] for r in chosen], ["rb/only", "go/r1", "go/r2", "go/r3"])
+        self.assertEqual(short, {"Ruby": 1})
+
     def test_an_uneven_share_is_cut_to_count(self):
         chosen, _, _ = sel.searched_list(api(FakeGitHub(table())), ["Python", "Go"], 5, 10, "d")
         self.assertEqual([r["repo"] for r in chosen], ["py/r0", "go/r1", "py/r3", "go/r2", "py/r4"])
@@ -247,7 +282,8 @@ class FixedListTest(unittest.TestCase):
         repos["go/r1"]["private"] = True
         chosen, skipped = sel.fixed_list(api(FakeGitHub(repos)), "go/r1 go/r2 go/r3", 2)
         self.assertEqual([r["repo"] for r in chosen], ["go/r2"])
-        self.assertEqual(skipped, [{"repo": "go/r1", "reason": "not public"}])
+        self.assertEqual(skipped, [{"repo": "go/r3", "reason": "beyond count (2)"},
+                                   {"repo": "go/r1", "reason": "not public"}])
 
 
 class SelectMainTest(unittest.TestCase):
@@ -305,20 +341,36 @@ class RecordTest(unittest.TestCase):
         self.assertIn("skipped", self.record(CHECKOUT="success", SCAN="")["error"])
         self.assertIn("no results file", self.record(CHECKOUT="success", SCAN="success", RESULTS_FILE="")["error"])
 
-    def test_a_scan_with_results(self):
+    def checkout(self, files):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        for name in files:
+            os.makedirs(os.path.join(tmp, os.path.dirname(name)), exist_ok=True)
+            open(os.path.join(tmp, name), "w").close()
         path = os.path.join(tmp, "res.json")
         with open(path, "w") as f:
             json.dump({"advisories": 3}, f)
+        return tmp, path
+
+    def test_a_scan_with_results(self):
+        target, path = self.checkout(["package-lock.json", "web/yarn.lock", "web/node_modules/x/yarn.lock",
+                                      ".git/yarn.lock", "vendor/composer.lock", "README.md"])
         with mock.patch.object(results.time, "time", return_value=1100):
-            got = self.record(CHECKOUT="success", SCAN="success", RESULTS_FILE=path, STARTED="1000")
-        self.assertEqual(got, {"repo": "o/a", "sha": sha(1), "seconds": 100, "status": "ok",
+            got = self.record(CHECKOUT="success", SCAN="success", RESULTS_FILE=path, STARTED="1000",
+                              TARGET=target)
+        self.assertEqual(got, {"repo": "o/a", "sha": sha(1), "seconds": 100, "lockfiles": 2, "status": "ok",
                                "results": {"advisories": 3}})
+
+    def test_a_checkout_with_no_lockfile_is_not_clean(self):
+        target, path = self.checkout(["README.md", "node_modules/a/package-lock.json"])
+        got = self.record(CHECKOUT="success", SCAN="success", RESULTS_FILE=path, TARGET=target)
+        self.assertEqual((got["status"], got["error"], got["lockfiles"]),
+                         ("failed", "no lockfile found in the checkout", 0))
 
 
 def scan_result(advisories, **severity):
-    return {"advisories": advisories, "distinct_advisories": (advisories + 1) // 2, "lockfiles": ["a/package-lock.json", "b/yarn.lock"],
+    return {"advisories": advisories, "distinct_advisories": (advisories + 1) // 2,
+            "lockfiles_with_advisories": ["a/package-lock.json"] if advisories else [],
             "by_severity": {"malicious": 0, "critical": 0, "high": 0, "moderate": 0, "low": 0,
                             "unknown": 0, **severity},
             "by_ecosystem": {"npm": advisories}, "known_exploited": 1 if advisories else 0,
@@ -334,9 +386,9 @@ class SummariseTest(unittest.TestCase):
         with open(os.path.join(self.tmp, "repos.json"), "w") as f:
             json.dump({"repos": chosen, "skipped": [{"repo": "o/x", "reason": "no lockfile found"}]}, f)
         items = [
-            {"repo": "o/r0", "sha": sha(0), "status": "ok", "seconds": 12, "results": scan_result(4, critical=1, high=3)},
-            {"repo": "O/R1", "sha": sha(1), "status": "ok", "seconds": 5, "results": scan_result(0)},
-            {"repo": "o/r2", "sha": sha(2), "status": "ok", "seconds": 7, "results": scan_result(1, low=1)},
+            {"repo": "o/r0", "sha": sha(0), "lockfiles": 2, "status": "ok", "seconds": 12, "results": scan_result(4, critical=1, high=3)},
+            {"repo": "O/R1", "sha": sha(1), "lockfiles": 2, "status": "ok", "seconds": 5, "results": scan_result(0)},
+            {"repo": "o/r2", "sha": sha(2), "lockfiles": 2, "status": "ok", "seconds": 7, "results": scan_result(1, low=1)},
             {"repo": "o/r3", "sha": sha(3), "status": "failed", "error": "scan failure (see the job's log)"},
             # o/r4 has no result at all
         ]
@@ -370,7 +422,7 @@ class SummariseTest(unittest.TestCase):
     def test_failed_and_missing_repos_are_listed_not_counted_clean(self):
         status = {r["repo"]: (r["status"], r["error"]) for r in self.data["repos"]}
         self.assertEqual(status["o/r3"], ("failed", "scan failure (see the job's log)"))
-        self.assertEqual(status["o/r4"], ("failed", "no result (the job was cancelled or timed out)"))
+        self.assertEqual(status["o/r4"], ("failed", "no result (the job was cancelled, timed out or couldn't record it)"))
         self.assertIn("### Failed (2)", self.text)
         self.assertIn(f"- o/r4 (`{sha(4)[:12]}`): no result", self.text)
 
@@ -406,7 +458,7 @@ class ResultsFileTest(unittest.TestCase):
         state = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, state, ignore_errors=True)
         write_report(os.path.join(state, "osv.json"))
-        self.path = os.path.join(state, "results.json")
+        self.seen_file = os.path.join(state, "seen.json")
         cc = load_git_swabbed(self, {"EXPLOIT_SIGNALS": "false", "SCAN_FILE": os.path.join(state, "osv.json"),
                                      "SEEN_FILE": os.path.join(state, "seen.json"),
                                      "GITHUB_OUTPUT": os.path.join(state, "out"), **env})
@@ -426,13 +478,17 @@ class ResultsFileTest(unittest.TestCase):
         self.assertIn(f"results-file={path}", self.outputs)
         self.assertEqual(got["advisories"], 3)
         self.assertEqual(sorted(f["id"] for f in got["findings"]), ALL_CURRENT)
-        self.assertEqual(len(got["lockfiles"]), 1)
-        self.assertTrue(got["lockfiles"][0].endswith("/github/workspace/package-lock.json"))
+        self.assertEqual(len(got["lockfiles_with_advisories"]), 1)
+        self.assertTrue(got["lockfiles_with_advisories"][0].endswith("/github/workspace/package-lock.json"))
         self.assertEqual(got["by_ecosystem"], {"npm": 3})
         self.assertEqual(sum(got["by_severity"].values()), 3)
         self.assertEqual(got["packages"], 1)
         self.assertEqual(got["distinct_advisories"], 3)
         self.assertEqual(got["with_fix"], 0)  # the fixture's advisories name no fixed version
+        # Nothing was sent, so nothing is marked reported: a later baseline
+        # sees every advisory again.
+        with open(self.seen_file) as f:
+            self.assertEqual(json.load(f), {})
         self.assertTrue(got["baseline"])
         self.assertNotIn("details", got["findings"][0])
 
@@ -444,8 +500,8 @@ class ResultsFileTest(unittest.TestCase):
         with open(path) as f:
             got = json.load(f)
         self.assertEqual((got["advisories"], got["findings"], got["baseline"]), (0, [], False))
-        self.assertEqual(len(got["lockfiles"]), 1)
-        self.assertTrue(got["lockfiles"][0].endswith("/github/workspace/package-lock.json"))
+        # The lockfile has advisories, just none new to report.
+        self.assertEqual(len(got["lockfiles_with_advisories"]), 1)
 
     def test_no_file_without_the_setting(self):
         self.run_main(BASELINE="true")
@@ -474,6 +530,14 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(len(checkouts), 4)
         for step in checkouts:
             self.assertIs(step["with"]["persist-credentials"], False)
+
+    def test_every_job_uses_the_one_pinned_commit(self):
+        jobs = self.wf["jobs"]
+        self.assertEqual(jobs["select"]["outputs"]["git-swabbed-sha"], "${{ steps.pin.outputs.sha }}")
+        for name in ["scan", "summary"]:
+            refs = [s["with"]["ref"] for s in jobs[name]["steps"]
+                    if s.get("uses", "").startswith("actions/checkout@") and s["with"]["path"] == "git-swabbed"]
+            self.assertEqual(refs, ["${{ needs.select.outputs.git-swabbed-sha }}"])
 
     def test_the_scan_sends_and_opens_nothing(self):
         scan = next(s for s in self.wf["jobs"]["scan"]["steps"] if s.get("id") == "scan")

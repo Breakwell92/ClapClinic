@@ -326,8 +326,8 @@ outputs:
   results-file:
     description: >
       Path of a JSON file with this scan's counts (by severity and ecosystem,
-      malware, fixable, lockfiles read) and the advisories reported, for
-      comparing scans. Empty when check-setup is on.
+      malware, fixable, the lockfiles with advisories) and the advisories
+      reported, for comparing scans. Empty when check-setup is on.
     value: ${{ steps.watch.outputs.results-file }}
 
 runs:

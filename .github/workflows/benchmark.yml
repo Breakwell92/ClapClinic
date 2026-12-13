@@ -34,7 +34,10 @@ on:
         type: number
         default: 20
       git-swabbed-ref:
-        description: The GitSwabbed tag, branch or commit to benchmark.
+        description: >
+          The GitSwabbed tag, branch or commit to benchmark, and to take the
+          benchmark's scripts from, so one that includes them (v1.1.11 or
+          later). It is pinned to its commit once, so every job uses the same.
         type: string
         default: v1
       git-swabbed-repository:
@@ -52,6 +55,7 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
+      git-swabbed-sha: ${{ steps.pin.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +63,16 @@ jobs:
           ref: ${{ inputs.git-swabbed-ref }}
           path: git-swabbed
           persist-credentials: false
+      - name: Pin GitSwabbed to its commit
+        id: pin
+        env:
+          REF: ${{ inputs.git-swabbed-ref }}
+        run: |
+          if [ ! -f git-swabbed/benchmark/select_repos.py ]; then
+            echo "::error::$REF has no benchmark scripts: use a GitSwabbed version that includes them (v1.1.11 or later)."
+            exit 1
+          fi
+          echo "sha=$(git -C git-swabbed rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Pick the repos
         id: select
         env:
@@ -93,7 +107,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.git-swabbed-repository }}
-          ref: ${{ inputs.git-swabbed-ref }}
+          ref: ${{ needs.select.outputs.git-swabbed-sha }}
           path: git-swabbed
           persist-credentials: false
       - name: Check out ${{ matrix.repo }} (shallow, read-only)
@@ -113,9 +127,10 @@ jobs:
         if: steps.checkout.outcome == 'success'
         run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
       # Every current advisory counts (baseline), and every channel, the
-      # fix pull request, AI and SARIF upload are off. The list of reported
-      # advisories is cached under the scanned repo's name, and stays empty:
-      # nothing is marked reported when nothing is sent.
+      # fix pull request, AI and SARIF upload are off: no secret is passed,
+      # so notify: auto finds no channel. The list of reported advisories is
+      # cached under the scanned repo's numeric ID, and stays empty: nothing
+      # is marked reported when nothing is sent.
       - name: Scan with GitSwabbed
         id: scan
         if: steps.checkout.outcome == 'success'
@@ -141,6 +156,7 @@ jobs:
           SCAN: ${{ steps.scan.outcome }}
           RESULTS_FILE: ${{ steps.scan.outputs.results-file }}
           STARTED: ${{ steps.clock.outputs.started }}
+          TARGET: target
           OUT: ${{ runner.temp }}/result-${{ strategy.job-index }}.json
         run: python3 git-swabbed/benchmark/results.py record
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -162,7 +178,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.git-swabbed-repository }}
-          ref: ${{ inputs.git-swabbed-ref }}
+          ref: ${{ needs.select.outputs.git-swabbed-sha }}
           path: git-swabbed
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -180,8 +196,9 @@ jobs:
           RESULTS_DIR: benchmark-results
           OUT_DIR: benchmark-out
           GIT_SWABBED_REF: ${{ inputs.git-swabbed-ref }}
+          GIT_SWABBED_SHA: ${{ needs.select.outputs.git-swabbed-sha }}
         run: |
-          GIT_SWABBED="$GIT_SWABBED_REF ($(git -C git-swabbed rev-parse --short=12 HEAD))" \
+          GIT_SWABBED="$GIT_SWABBED_REF (${GIT_SWABBED_SHA:0:12})" \
             python3 git-swabbed/benchmark/results.py summarise
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
