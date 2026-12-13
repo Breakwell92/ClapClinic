@@ -118,8 +118,9 @@ differs, as of December 2026:
 - **Works with the coding agent you already use.** `agent-prompt` adds a
   ready-made brief to each notification for whichever agent you like, with no
   AI needed in GitSwabbed itself.
-- **Your records, and the bill.** Google Sheets or the webhook keeps a history
-  you own, and every notification says what the AI cost for that run.
+- **Your records, and the bill.** Google Sheets keeps a log you own, and the
+  webhook can feed your own. When AI is used, each notification ends with its
+  tokens and, for Claude Code or Anthropic's API, what it cost.
 
 **When to see a specialist instead:** GitSwabbed checks dependencies only. It
 doesn't scan your own code (SAST), check licences or enforce policies, and
