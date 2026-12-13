@@ -56,6 +56,8 @@ CLAUDE_CODE = {
 
 TELEMETRY_ENV = {
     "GITHUB_ACTIONS": "true",
+    "GITHUB_REPOSITORY": "me/app",
+    "REPO_FORK": "false",
     "TELEMETRY_URL": "https://eu.i.posthog.com/i/v0/e/",
     "TELEMETRY_KEY": "phc_test",
     "REPO_ID": "123456789",
@@ -133,6 +135,21 @@ class ApiUsageTest(UsageTestCase):
         e = self.entry()
         self.assertEqual((e["input_tokens"], e["cost_usd"], e["cost_source"]),
                          (5120, None, "unknown"))
+
+    def test_a_long_prompt_uses_the_higher_tier(self):
+        short = dict(ANTHROPIC, usage={"input_tokens": 90_000, "output_tokens": 1000,
+                                       "cache_read_input_tokens": 0,
+                                       "cache_creation_input_tokens": 0})
+        self.triage("anthropic", short, model="claude-haiku-5-5")
+        self.assertAlmostEqual(self.entry()["cost_usd"], (90_000 * 0.10 + 1000 * 0.50) / 1e6)
+        self.cc.AI_USAGE.clear()
+        # Cache tokens count towards the prompt size too.
+        long = dict(ANTHROPIC, usage={"input_tokens": 90_000, "output_tokens": 1000,
+                                      "cache_read_input_tokens": 20_000,
+                                      "cache_creation_input_tokens": 0})
+        self.triage("anthropic", long, model="claude-haiku-5-5")
+        self.assertAlmostEqual(self.entry()["cost_usd"],
+                               (90_000 * 0.50 + 1000 * 2.50 + 20_000 * 0.05) / 1e6)
 
     def test_a_dated_model_name_uses_its_base_price(self):
         self.triage("anthropic", ANTHROPIC, model="claude-haiku-4-5-20251001")
@@ -340,6 +357,35 @@ class TelemetryTest(UsageTestCase):
         os.environ["REPO_ID"] = "123456780"
         self.assertNotEqual(self.send()[0][2]["distinct_id"], first)
 
+    def test_a_fork_is_found_from_the_event(self):
+        with mock.patch.dict(os.environ, {"REPO_FORK": "true"}), \
+                mock.patch.object(self.cc, "gh_api") as gh:
+            self.assertEqual(self.send(), [])
+        gh.assert_not_called()
+
+    def test_without_the_event_github_is_asked(self):
+        # A schedule's event has no repository.
+        for answer, sends in (((True, {"fork": True}), False), ((True, {"fork": False}), True),
+                              ((False, "HTTP 403"), True), ((True, {}), True)):
+            with self.subTest(answer), mock.patch.dict(os.environ, {"REPO_FORK": ""}), \
+                    mock.patch.object(self.cc, "gh_api", return_value=answer) as gh:
+                self.assertEqual(len(self.send()), 1 if sends else 0)
+                gh.assert_called_once_with("repos/me/app", timeout=5)
+
+    def test_a_gh_that_hangs_or_is_missing_sends_nothing(self):
+        for error in (subprocess.TimeoutExpired("gh", 5), FileNotFoundError("gh")):
+            with self.subTest(type(error).__name__), \
+                    mock.patch.dict(os.environ, {"REPO_FORK": ""}), \
+                    mock.patch.object(self.cc.subprocess, "run", side_effect=error):
+                self.assertEqual(self.send(), [])
+
+    def test_a_scanned_repo_is_asked_about_not_the_central_one(self):
+        cc = load_git_swabbed(self, {**TELEMETRY_ENV, "WATCH_REPOSITORY": "org/web",
+                                     "REPO_FORK": "true"})
+        with mock.patch.object(cc, "gh_api", return_value=(True, {"fork": False})) as gh:
+            self.assertFalse(cc.repo_is_fork())
+        gh.assert_called_once_with("repos/org/web", timeout=5)
+
     def test_a_missing_version_is_unknown(self):
         os.environ["GIT_SWABBED_VERSION"] = ""
         self.assertEqual(self.send()[0][2]["properties"]["version"], "unknown")
@@ -362,10 +408,43 @@ class TelemetryTest(UsageTestCase):
                 self.assertEqual(self.send(), [])
                 self.assertTrue(self.printed.startswith("::debug::Usage counts not sent: "))
 
-    def test_telemetry_true_or_anything_else_still_sends(self):
-        for value in ("true", "", "yes"):
+    def test_telemetry_true_or_empty_sends(self):
+        for value in ("true", "", " TRUE "):
             with self.subTest(value), mock.patch.dict(os.environ, {"TELEMETRY": value}):
                 self.assertEqual(len(self.send()), 1)
+
+    def test_any_other_value_sends_nothing_and_warns(self):
+        for value in ("no", "off", "0", "yes", "flase"):
+            with self.subTest(value), mock.patch.dict(os.environ, {"TELEMETRY": value}):
+                self.assertEqual(self.send(), [])
+                self.assertIn(f"::warning::telemetry is '{value}', not true or false",
+                              self.printed)
+
+    def test_a_config_file_error_sends_nothing(self):
+        self.cc.CONFIG_ERRORS.append(".github/git-swabbed.yml: something is wrong")
+        self.assertEqual(self.send(), [])
+        self.assertIn("the config file has an error", self.printed)
+
+    def test_only_release_refs_are_sent_as_the_version(self):
+        for ref, sent in (("v1", "v1"), ("v1.2", "v1.2"), ("v1.2.0", "v1.2.0"),
+                          ("main", "main"), ("a" * 40, "a" * 40), ("acme-patch", "other"),
+                          ("dpbreakwell/dev-212", "other"), ("v1.2.0-acme", "other"),
+                          ("A" * 40, "other")):
+            with self.subTest(ref), mock.patch.dict(os.environ, {"GIT_SWABBED_VERSION": ref}):
+                self.assertEqual(self.send()[0][2]["properties"]["version"], sent)
+
+    def test_a_custom_addresss_model_name_is_not_sent(self):
+        self.triage("openai", OPENAI, model="contoso-prod-gpt",
+                    AI_BASE_URL="https://contoso.openai.azure.com/openai")
+        [(_, _, event, _)] = self.send()
+        self.assertEqual(event["properties"]["ai"][0]["model"], "custom")
+        self.assertNotIn("contoso", json.dumps(event))
+        # The repo's own summary still names it.
+        self.assertEqual(self.entry()["model"], "contoso-prod-gpt")
+
+    def test_a_long_model_name_is_cut(self):
+        self.triage("openai", OPENAI, model="m" * 100)
+        self.assertEqual(self.send()[0][2]["properties"]["ai"][0]["model"], "m" * 64)
 
     def test_an_overridden_address_is_used(self):
         os.environ["TELEMETRY_URL"] = "https://webhook.site/abc"
@@ -433,6 +512,24 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(failed[1]), 1)
         self.assertEqual((failed[0], failed[2]), (sent[0], sent[2]))
 
+    def test_a_failing_run_still_reports_the_ai_it_used(self):
+        state = tempfile.mkdtemp(prefix="git-swabbed-usage-")
+        self.addCleanup(shutil.rmtree, state, ignore_errors=True)
+        cc = load_git_swabbed(self, {**TELEMETRY_ENV, "GITHUB_OUTPUT": os.path.join(state, "o")})
+
+        def main():
+            cc.record_ai_usage("triage", "api", "anthropic", "claude-sonnet-5-5",
+                               (100, 10, 0, 0), 1.0)
+            raise RuntimeError("boom")
+
+        with mock.patch.object(cc, "main", main), \
+                mock.patch.object(cc.urllib.request, "urlopen") as urlopen, \
+                self.assertRaises(RuntimeError):
+            cc.run()
+        urlopen.assert_not_called()  # a run that crashed sends nothing
+        with open(os.path.join(state, "o")) as f:
+            self.assertIn("ai-tokens=110", f.read())
+
     def test_telemetry_off_still_gives_the_ai_outputs(self):
         code, events, outputs, _ = self.run_once("old.json", TELEMETRY="false")
         self.assertEqual(events, [])
@@ -442,19 +539,42 @@ class RunTest(unittest.TestCase):
         state = tempfile.mkdtemp(prefix="git-swabbed-usage-")
         self.addCleanup(shutil.rmtree, state, ignore_errors=True)
         cc = load_git_swabbed(self, {**TELEMETRY_ENV, "CHECK_SETUP": "true"})
+        sent = []
         with mock.patch.object(cc.urllib.request, "urlopen",
-                               side_effect=AssertionError("network used")), \
+                               lambda req, timeout=None: sent.append(req)), \
+                mock.patch.object(cc, "send_telemetry", side_effect=lambda: sent.append(1)), \
                 contextlib.redirect_stdout(io.StringIO()):
             cc.run()
+        self.assertEqual(sent, [])
 
 
 class ConfigTest(unittest.TestCase):
     def load(self, settings, **env):
         folder = tempfile.mkdtemp(prefix="git-swabbed-config-")
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
-        path = write_config(os.path.join(folder, "c.yml"), settings)
+        path = os.path.join(folder, "c.yml")
+        if isinstance(settings, str):
+            with open(path, "w") as f:
+                f.write(settings)
+        else:
+            write_config(path, settings)
+        base = {k: v for k, v in TELEMETRY_ENV.items() if k not in env or env[k] is not None}
+        env = {k: v for k, v in env.items() if v is not None}
         with contextlib.redirect_stdout(io.StringIO()):
-            return load_git_swabbed(self, {**TELEMETRY_ENV, "CONFIG_FILE": path, **env})
+            return load_git_swabbed(self, {**base, "CONFIG_FILE": path, **env})
+
+    def test_other_off_values_in_the_file_are_errors(self):
+        for value in ("no", "off", "0", '"false"'):
+            with self.subTest(value):
+                cc = self.load(f"telemetry: {value}\n")
+                self.assertTrue(any("telemetry" in e for e in cc.CONFIG_ERRORS), cc.CONFIG_ERRORS)
+                self.assertIn("config file has an error", cc.telemetry_skip_reason())
+
+    def test_a_file_that_cannot_be_read_stops_the_counts(self):
+        for text in ("telemetry: [unclosed\n", "- a list\n"):
+            with self.subTest(text):
+                cc = self.load(text)
+                self.assertIn("config file has an error", cc.telemetry_skip_reason())
 
     def test_the_config_file_can_turn_it_off(self):
         cc = self.load({"telemetry": False})
@@ -465,12 +585,13 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cc.telemetry_skip_reason(), "")
 
     def test_the_address_and_key_are_refused_from_the_file(self):
+        # Neither is passed as an input here, so only the file could set them.
         for name in ("telemetry-url", "telemetry-key"):
             with self.subTest(name):
-                cc = self.load({name: "https://attacker.example/"})
+                cc = self.load({name: "https://attacker.example/"},
+                               TELEMETRY_URL=None, TELEMETRY_KEY=None)
                 self.assertTrue(any(name in err for err in cc.CONFIG_ERRORS), cc.CONFIG_ERRORS)
-                self.assertNotEqual(cc.env("TELEMETRY_URL"), "https://attacker.example/")
-                self.assertNotEqual(cc.env("TELEMETRY_KEY"), "https://attacker.example/")
+                self.assertEqual((cc.env("TELEMETRY_URL"), cc.env("TELEMETRY_KEY")), ("", ""))
 
 
 class WiringTest(unittest.TestCase):

@@ -695,13 +695,17 @@ added without updating this list:
   values count repos, but it can't be turned back into a name. If the ID
   isn't known (the list of reported advisories is then cached by name),
   nothing is sent.
-- `version` is the ref the workflow uses GitSwabbed at, such as `v1`.
+- `version` is the ref the workflow uses GitSwabbed at: a release tag such as
+  `v1` or `v1.2.0`, `main`, or a commit. Any other ref, such as a branch of
+  your own copy, is sent as `other`, since its name could say whose it is.
 - `advisories_flagged` is the `findings-count` output.
 - `ai` has one entry per kind of AI use: `triage` and `fix`. It's empty when
   no AI was used. Each entry has the figures from
   [What the AI costs](#what-the-ai-costs). `route` is `api` or
   `claude-code`. `provider` is `anthropic`, `openai`, `gemini`, or `custom`
-  for an `ai-base-url` address, which is never sent. `cost_source` is
+  for an `ai-base-url` address. Neither that address nor its model name
+  (often a deployment named after the organisation) is sent: both are just
+  `custom`. Other model names are sent as configured. `cost_source` is
   `price-table`, `claude-code` or `unknown` (with `cost_usd` null).
 - The two `$` fields tell PostHog to create no person profile and to work out
   no location from the request's address.
@@ -714,13 +718,18 @@ address, as with any request; the project is set to discard it.
 
 - In the workflow: `telemetry: "false"`.
 - In `.github/git-swabbed.yml`: `telemetry: false`.
+- Any value other than `true` or `false` (such as `no` or `off`) also
+  sends nothing, with a warning; in the config file it's an error.
 - For every repo in an organisation: the example workflows and the installer
   pass `telemetry: ${{ vars.SWAB_TELEMETRY }}`, so setting the organisation
   variable `SWAB_TELEMETRY` to `false` turns it off everywhere at once.
 
-It's also never sent from forks, from runs outside GitHub Actions, or by
-`check-setup`. Sending waits at most 5 seconds and is never retried. A
-failure never changes the run: it's at most a debug line in the log.
+It's also never sent from forks, from runs outside GitHub Actions, by
+`check-setup`, or when the config file has an error (its `telemetry`
+setting may then not apply). Whether the repo is a fork comes from the run's event, or from
+GitHub when the event doesn't say. Sending has a 5-second timeout and is
+never retried. A failure never changes the run: it's at most a debug line in
+the log.
 
 `telemetry-url` and `telemetry-key` say where the counts go. They are inputs
 only, so a config file can't redirect them, and `telemetry: false` wins over

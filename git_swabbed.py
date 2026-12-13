@@ -166,7 +166,7 @@ def yaml_loader():
 # "yes" that would quietly leave them off is an error instead.
 BOOLEAN_INPUTS = {
     "agent-prompt", "new-dependency-check", "exploit-signals", "fail-on-findings",
-    "ai-code-context", "create-pr", "ai-fix", "upload-sarif",
+    "ai-code-context", "create-pr", "ai-fix", "upload-sarif", "telemetry",
 }
 
 
@@ -917,6 +917,13 @@ AI_PRICES = {
     "claude-sonnet-5": (2, 10, 0.20, 2.5),
     "claude-sonnet-4-6": (3, 15, 0.30, 3.75),
     "claude-haiku-4-5": (1, 5, 0.10, 1.25),
+    # Up to 100K prompt tokens; see AI_LONG_PROMPT_PRICES for longer prompts.
+    "claude-haiku-5-5": (0.10, 0.50, 0.01, 0.125),
+}
+# Models whose prompts over a number of tokens (input and cache, per call)
+# are priced higher: (that number, the prices above it).
+AI_LONG_PROMPT_PRICES = {
+    "claude-haiku-5-5": (100_000, (0.50, 2.50, 0.05, 0.625)),
 }
 AI_USAGE = {}  # use -> totals, in the order first used
 TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
@@ -956,9 +963,13 @@ def api_tokens(provider, data):
 def price_cost(provider, model, tokens):
     """(cost in USD, cost_source) from the price table. Only Anthropic's own
     API is priced: a custom address may charge anything."""
-    prices = AI_PRICES.get(re.sub(r"-\d{8}$", "", model)) if provider == "anthropic" else None
+    base = re.sub(r"-\d{8}$", "", model)
+    prices = AI_PRICES.get(base) if provider == "anthropic" else None
     if not prices:
         return None, "unknown"
+    above, long_prices = AI_LONG_PROMPT_PRICES.get(base, (None, None))
+    if above is not None and tokens[0] + tokens[2] + tokens[3] > above:
+        prices = long_prices
     return sum(n * p for n, p in zip(tokens, prices)) / 1_000_000, "price-table"
 
 
@@ -2565,14 +2576,14 @@ def sarif_skip_reason():
     return None
 
 
-def gh_api(*args, payload=None):
+def gh_api(*args, payload=None, timeout=None):
     """Runs gh api against this server; returns (ok, parsed JSON or message)."""
     host = urllib.parse.urlparse(env("GITHUB_SERVER_URL", "https://github.com")).hostname
     cmd = ["gh", "api", "--hostname", host or "github.com", *args]
     if payload is not None:
         cmd += ["--input", "-"]
     result = subprocess.run(cmd, input=json.dumps(payload) if payload is not None else None,
-                            capture_output=True, text=True)
+                            capture_output=True, text=True, timeout=timeout)
     if result.returncode:
         return False, (result.stderr or result.stdout).strip()[-500:]
     try:
@@ -2685,10 +2696,12 @@ def run():
         import setup_check
         return setup_check.check(sys.modules[__name__], env("CHECK_SETUP").lower())
     sha, root = (head_commit(), repo_root()) if env("UPLOAD_SARIF").lower() == "true" else ("", None)
-    code = main()
-    # Neither may change the result: each catches its own errors.
-    report_ai_usage()
-    send_telemetry()
+    try:
+        code = main()
+    finally:
+        # Tokens spent count even when the run fails. It catches its own errors.
+        report_ai_usage()
+    send_telemetry()  # catches its own errors too
     upload_sarif(sha, root)
     return code
 
@@ -2736,19 +2749,61 @@ def report_ai_usage():
 
 def telemetry_skip_reason():
     """Why the usage counts are not sent, or "" to send them."""
-    if env("TELEMETRY", "true").lower() == "false":
+    setting = env("TELEMETRY", "true").lower()
+    if setting == "false":
         return "telemetry is false"
+    if setting != "true":
+        # Anything but true or false (no, off, 0, a typo) is read as an
+        # attempt to turn them off.
+        print(f"::warning::telemetry is '{env('TELEMETRY')}', not true or false, so the "
+              "usage counts are not sent.")
+        return "telemetry is not true or false"
+    if CONFIG_ERRORS:
+        # A setting the file got wrong, or a file that could not be read, may
+        # be the telemetry: false that was meant.
+        return "the config file has an error, so its telemetry setting may not apply"
     if env("GITHUB_ACTIONS") != "true":
         return "not running in GitHub Actions"
-    if env("REPO_FORK").lower() == "true":
-        return "this is a fork"
     if not env("TELEMETRY_URL").startswith("https://"):
         return "telemetry-url is not an https:// address"
     if not env("TELEMETRY_KEY"):
         return "telemetry-key is empty"
     if not env("REPO_ID").isdigit():
         return "the repository's ID is not known"
+    if repo_is_fork():
+        return "this is a fork"
     return ""
+
+
+def repo_is_fork():
+    """True if the scanned repo is a fork. The event says so for the
+    workflow's own repo, but not on every trigger (a schedule's event has no
+    repository), and not for a repo a central workflow scans: then GitHub is
+    asked. An unknown answer counts as not a fork."""
+    own = env("GITHUB_REPOSITORY").lower() == REPO.lower()
+    if own and env("REPO_FORK").lower() in ("true", "false"):
+        return env("REPO_FORK").lower() == "true"
+    ok, answer = gh_api(f"repos/{REPO}", timeout=TELEMETRY_TIMEOUT)
+    return ok and isinstance(answer, dict) and answer.get("fork") is True
+
+
+def telemetry_version():
+    """The GitSwabbed ref in use, if it is a release tag, main or a commit.
+    Any other ref (a branch of someone's own copy) can carry a name, so it
+    is sent as "other"."""
+    ref = env("GIT_SWABBED_VERSION")
+    if not ref:
+        return "unknown"
+    if re.fullmatch(r"v\d+(\.\d+){0,2}|main|[0-9a-f]{40}", ref):
+        return ref
+    return "other"
+
+
+def telemetry_ai():
+    """The AI usage as sent: a custom address's model name is often a
+    deployment named after the organisation, so it is sent as "custom"."""
+    return [dict(e, model="custom" if e["provider"] == "custom" else e["model"][:64])
+            for e in ai_usage()]
 
 
 def telemetry_event():
@@ -2762,9 +2817,9 @@ def telemetry_event():
         "properties": {
             "schema": 1,
             "repo": repo,
-            "version": env("GIT_SWABBED_VERSION", "unknown")[:64],
+            "version": telemetry_version(),
             "advisories_flagged": RUN_COUNTS["advisories_flagged"],
-            "ai": ai_usage(),
+            "ai": telemetry_ai(),
             "$process_person_profile": False,
             "$geoip_disable": True,
         },
