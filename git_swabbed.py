@@ -68,6 +68,7 @@ CONFIG_LAYOUT = [
     ("ai", "provider", "ai-provider", True),
     ("ai", "model", "ai-model", True),
     ("ai", "code-context", "ai-code-context", True),
+    ("ai", "usage-in-notifications", "ai-usage-in-notifications", True),
     ("ai", "api-key", "ai-api-key", False),
     ("ai", "claude-code-oauth-token", "claude-code-oauth-token", False),
     ("ai", "base-url", "ai-base-url", False),
@@ -167,6 +168,7 @@ def yaml_loader():
 BOOLEAN_INPUTS = {
     "agent-prompt", "new-dependency-check", "exploit-signals", "fail-on-findings",
     "ai-code-context", "create-pr", "ai-fix", "upload-sarif", "telemetry",
+    "ai-usage-in-notifications",
 }
 
 
@@ -1011,6 +1013,79 @@ def ai_totals():
     return tokens, None if None in costs else sum(costs)
 
 
+def short_count(n):
+    """850, 5.7k or 1.2M."""
+    if n < 1000:
+        return str(n)
+    # Checked after rounding, so 999,950 is 1M, not 1000k.
+    if round(n / 1000, 1) < 1000:
+        return f"{n / 1000:.1f}".rstrip("0").rstrip(".") + "k"
+    return f"{n / 1_000_000:.1f}".rstrip("0").rstrip(".") + "M"
+
+
+AI_USAGE_WARNED = []
+
+
+def ai_usage_shown():
+    """The ai-usage-in-notifications setting. Anything but true or false
+    (no, off, 0, a typo) is read as an attempt to turn it off, with a
+    warning, as it decides what the channels show."""
+    setting = env("AI_USAGE_IN_NOTIFICATIONS", "true").lower()
+    if setting in ("true", "false"):
+        return setting == "true"
+    if not AI_USAGE_WARNED:
+        AI_USAGE_WARNED.append(setting)
+        print(f"::warning::ai-usage-in-notifications is '{env('AI_USAGE_IN_NOTIFICATIONS')}', "
+              "not true or false, so the AI usage is left out of the notifications.")
+    return False
+
+
+def ai_usage_line(uses=None, label="AI"):
+    """One line with the AI tokens and cost so far, for a notification: "AI:
+    5.7k tokens, about $0.02 (claude-sonnet-5-5)". uses picks kinds of use
+    (all by default). Empty when ai-usage-in-notifications is false or no AI
+    was used."""
+    if not ai_usage_shown():
+        return ""
+    entries = [e for e in ai_usage() if uses is None or e["use"] in uses]
+    if not entries:
+        return ""
+    tokens = sum(e[name] for e in entries for name in TOKEN_FIELDS)
+    costs = [e["cost_usd"] for e in entries]
+    if None in costs:
+        spent = "cost unknown"
+    elif sum(costs) < 0.01:
+        spent = "under $0.01"
+    else:
+        spent = f"about ${sum(costs):.2f}"
+    models = ", ".join(dict.fromkeys(e["model"] for e in entries))
+    return f"{label}: {short_count(tokens)} tokens, {spent} ({models})"
+
+
+def ai_usage_field():
+    """The webhook's ai_usage: the totals and one entry per kind of use, or
+    None when ai-usage-in-notifications is false or no AI was used."""
+    if not ai_usage_line():
+        return None
+    tokens, cost = ai_totals()
+    return {"tokens": tokens, "cost_usd": None if cost is None else round(cost, 6),
+            "uses": ai_usage()}
+
+
+def with_ai_line(body, limit=None):
+    """body ending with the AI usage line. With a limit, body is cut to
+    leave room for the line, so a cut never removes it."""
+    line = ai_usage_line()
+    if line and limit is not None and len(line) + 2 > limit // 2:
+        line = ""  # no room for it beside the message itself
+    if not line:
+        return fit(body, limit) if limit is not None else body
+    suffix = f"\n\n{line}"
+    if limit is not None:
+        body = fit(body, max(limit - len(suffix), 0))
+    return body + suffix
+
+
 def ai_api_call(provider, model, url, payload, headers):
     """One triage call to a provider's API, timed and counted."""
     started = time.monotonic()
@@ -1374,7 +1449,12 @@ def issue_overview(findings, triage, pr_url, prompt_text, prompt_fits=True, list
 
 def issue_body(ctx, limit):
     """issue_overview cut to limit characters, with the agent prompt whole or
-    replaced by a pointer, never cut."""
+    replaced by a pointer, never cut, and the AI usage line kept at the end."""
+    line = ai_usage_line()
+    if line and len(line) + 2 <= limit // 2:
+        limit -= len(line) + 2
+    else:
+        line = ""
     args = (ctx.get("findings") or [], ctx.get("triage"), ctx.get("pr_url"), ctx.get("agent_prompt"))
     body = issue_overview(*args)
     if len(body) > limit:
@@ -1386,7 +1466,8 @@ def issue_body(ctx, limit):
         # on its own still falls to the final fit().
         rest = len(issue_overview(*args, prompt_fits=False, list_room=0))
         body = issue_overview(*args, prompt_fits=False, list_room=limit - rest)
-    return fit(body, limit)
+    body = fit(body, max(limit, 0))
+    return f"{body}\n\n{line}" if line else body
 
 
 def slack_overview(findings, triage, pr_url, prompt_text, prompt_fits=True, tickets=()):
@@ -1458,16 +1539,20 @@ def notify_slack(title, body, ctx):
     args = (ctx.get("findings") or [], ctx.get("triage"), ctx.get("pr_url"), ctx.get("agent_prompt"))
     tickets = ctx.get("tickets") or []
     summary = slack_overview(*args, tickets=tickets)
-    if len(f"{prefix}*{title}*\n\n{summary}") > limit:
+    # The AI usage line goes last, with room kept for it, so a cut never
+    # removes it.
+    line = ai_usage_line()
+    room = limit - (len(line) + 2 if line and len(line) + 2 <= limit // 2 else 0)
+    if len(f"{prefix}*{title}*\n\n{summary}") > room:
         summary = slack_overview(*args, prompt_fits=False, tickets=tickets)
-    payload = {"text": fit(f"{prefix}*{title}*\n\n{summary}", limit)}
+    payload = {"text": with_ai_line(f"{prefix}*{title}*\n\n{summary}", limit)}
     if workflow:
         # Workflow Builder can only use top-level keys as variables, and they
         # are all text. Empty strings rather than null, so every declared
         # variable is always present. summary is text without the mention
         # and title, for a message that places {title} itself.
         payload.update({
-            "summary": fit(summary, limit),
+            "summary": with_ai_line(summary, limit),
             "title": title,
             "repository": REPO,
             "count": str(len(ctx.get("findings") or [])),
@@ -1772,6 +1857,8 @@ def notify_webhook(title, body, ctx):
             "tickets": ctx.get("tickets") or [],
             "run_url": RUN_URL or None,
             "agent_prompt": ctx.get("agent_prompt") or None,
+            # The run's AI tokens and cost, or null (ai-usage-in-notifications).
+            "ai_usage": ai_usage_field(),
             "findings": [
                 {**{k: v for k, v in f.items() if k != "key"},
                  "new_dependency": bool(f.get("new_dependency"))}
@@ -1854,6 +1941,7 @@ SHEET_HEADER = [
     "AI triage for this run",
     # Added last so the columns of existing logs keep their places.
     "New dependency",
+    "AI tokens for this run", "AI cost for this run (USD)",
 ]
 
 
@@ -1874,6 +1962,11 @@ def notify_google_sheets(title, body, ctx):
     base = f"{api}/{env('GOOGLE_SHEETS_ID')}/values/"
     tab = env("GOOGLE_SHEETS_TAB", "Sheet1")
 
+    tokens, cost = ai_totals()
+    if ai_usage_line():
+        ai_cells = [str(tokens), "unknown" if cost is None else f"{cost:.4f}"]
+    else:
+        ai_cells = ["", ""]
     rows = []
     for f in ctx["findings"]:
         kind = {True: "direct", False: "transitive"}.get(f.get("direct_dependency"), "")
@@ -1886,6 +1979,7 @@ def notify_google_sheets(title, body, ctx):
             f"{f['epss']:.1%}" if "epss" in f else "",
             (ctx.get("triage") or "").strip()[:3000],
             "yes" if f.get("new_dependency") else "no",
+            *ai_cells,
         ])
 
     # Add the header row the first time, when the tab is still empty.
@@ -2301,6 +2395,9 @@ def create_fix_pr(findings, triage):
         body.append("AI triage notes:\n\n" + triage.strip())
     if RUN_URL:
         body.append(f"Workflow run: {RUN_URL}")
+    fix_line = ai_usage_line(uses=("fix",), label="AI for this fix")
+    if fix_line:
+        body.append(fix_line)
 
     def must(result, what):
         if result.returncode:
@@ -2349,7 +2446,7 @@ def notification_body(findings, triage, pr_url, prompt_text):
         parts.append(f"Workflow run: {RUN_URL}")
     if prompt_text:
         parts.append(prompt_text)
-    return "\n\n".join(parts)
+    return with_ai_line("\n\n".join(parts))
 
 
 def prompt_pointer():

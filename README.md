@@ -318,7 +318,7 @@ the cache saving (see
 | --- | --- | --- |
 | (top level) | `notify`, `agent-prompt` | `github-token`, `repository`, `config-file` |
 | `scanning:` | `lookback-days`, `new-dependency-check`, `new-dependency-lookback`, `baseline`, `images`, `exploit-signals`, `fail-on-findings` | `scan-path`, `osv-scanner-version` |
-| `ai:` | `provider`: `ai-provider`, `model`: `ai-model`, `code-context`: `ai-code-context` | `ai-api-key`, `claude-code-oauth-token`, `ai-base-url` |
+| `ai:` | `provider`: `ai-provider`, `model`: `ai-model`, `code-context`: `ai-code-context`, `usage-in-notifications`: `ai-usage-in-notifications` | `ai-api-key`, `claude-code-oauth-token`, `ai-base-url` |
 | `fixes:` | `create-pr`, `ai-fix`, `ai-fix-allowed-tools` | none |
 | `slack:` | `mention`: `slack-mention`, `max-length`: `slack-max-length` | `slack-webhook-url` |
 | `jira:` | `project-key`: `jira-project-key`, `issue-type`: `jira-issue-type`, `assignee-account-id`: `jira-assignee-account-id`, `labels`: `jira-labels`, `email`: `jira-email` | `jira-base-url`, `jira-api-token` |
@@ -436,6 +436,20 @@ the [usage counts](#usage-counts) are on.
   out from the list prices in `AI_PRICES` in `git_swabbed.py`, dated in
   `AI_PRICES_AS_OF`. Any other model, or an `ai-base-url` address, shows its
   tokens and an unknown cost, and `ai-cost-usd` is then empty.
+
+The notifications show it too. Each one from a run that used AI ends with a
+line such as `AI: 5.7k tokens, about $0.02 (claude-sonnet-5-5)`, summing
+triage and any AI fix ("cost unknown" when any cost is unknown). A message
+cut to fit a channel keeps the line. On a public repo, a GitHub issue shows
+it to anyone: the model, tokens and estimated cost. The webhook gets an `ai_usage` field (`tokens`,
+`cost_usd`, and the `uses` listed in [Usage counts](#usage-counts)), the
+Google Sheets log gets "AI tokens for this run" and "AI cost for this run
+(USD)" columns (the run's totals, repeated on each of its rows, so sum one
+row per run), and a fix pull request names what its AI fix used. Set
+`ai-usage-in-notifications: "false"` (in the config file,
+`ai.usage-in-notifications: false`) to leave all of these out. Any other
+value also leaves them out, with a warning; in the config file it's an
+error.
 
 ## Fix pull requests
 
@@ -763,9 +777,10 @@ read them.
   falls back to the plain list. The workflow run summary, email, webhook and Google Sheets get
   every finding; Slack, Jira and GitHub issues get a short overview that
   links to the run for the rest.
-- The Google Sheets log has a "New dependency" column at the end (column O).
-  A sheet that already had a header row does not get the new heading: type
-  "New dependency" into O1.
+- The Google Sheets log has a "New dependency" column (column O), then "AI
+  tokens for this run" (P) and "AI cost for this run (USD)" (Q). A sheet
+  that already had a header row does not get new headings: type them into
+  O1, P1 and Q1.
 - Malware reports can be false positives; check a fresh one before acting.
 - The action pins `actions/cache` v6.1.0, and the examples and installer pin
   `actions/checkout` v7.0.1, each by commit SHA so a moved tag cannot change
