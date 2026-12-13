@@ -52,6 +52,10 @@ CONFIG_LAYOUT = [
     (None, "repository", "repository", False),
     (None, "config-file", "config-file", False),
     (None, "check-setup", "check-setup", False),
+    (None, "telemetry", "telemetry", True),
+    # Where the usage counts go: an edited file must not redirect them.
+    (None, "telemetry-url", "telemetry-url", False),
+    (None, "telemetry-key", "telemetry-key", False),
     ("scanning", "lookback-days", "lookback-days", True),
     ("scanning", "new-dependency-check", "new-dependency-check", True),
     ("scanning", "new-dependency-lookback", "new-dependency-lookback", True),
@@ -162,7 +166,7 @@ def yaml_loader():
 # "yes" that would quietly leave them off is an error instead.
 BOOLEAN_INPUTS = {
     "agent-prompt", "new-dependency-check", "exploit-signals", "fail-on-findings",
-    "ai-code-context", "create-pr", "ai-fix", "upload-sarif",
+    "ai-code-context", "create-pr", "ai-fix", "upload-sarif", "telemetry",
 }
 
 
@@ -888,6 +892,135 @@ AI_CUT_SHORT_NOTE = "(AI triage was cut short.)"
 AI_INCOMPLETE_NOTE = "(AI triage may be incomplete: the provider stopped it ({reason}).)"
 
 
+# ---------------------------------------------------------------- AI usage --
+# Tokens and cost of every AI call in the run, per kind of use. Shown in the
+# job summary and outputs, and sent in the usage counts unless they are off.
+# Only counts are kept: never a prompt, a reply or the AI's address.
+
+# USD per million tokens: input, output, cache read and 5-minute cache write,
+# from Anthropic's list prices. Update the date with the table. A model not
+# listed gets its tokens counted and its cost shown as unknown. Claude Code
+# reports its own cost, so this is only used for the API route.
+AI_PRICES_AS_OF = "2026-11-03"
+AI_PRICES = {
+    "claude-fable-5-2": (8, 40, 0.20, 10),
+    "claude-mythos-5-2": (8, 40, 0.20, 10),
+    "claude-fable-5-1": (10, 50, 0.25, 12.5),
+    "claude-mythos-5-1": (10, 50, 0.25, 12.5),
+    "claude-fable-5": (10, 50, 1, 12.5),
+    "claude-opus-5-5": (4, 20, 0.20, 5),
+    "claude-opus-5": (5, 25, 0.50, 6.25),
+    "claude-opus-4-8": (5, 25, 0.50, 6.25),
+    "claude-opus-4-7": (5, 25, 0.50, 6.25),
+    "claude-opus-4-6": (5, 25, 0.50, 6.25),
+    "claude-sonnet-5-5": (2, 10, 0.10, 2.5),
+    "claude-sonnet-5": (2, 10, 0.20, 2.5),
+    "claude-sonnet-4-6": (3, 15, 0.30, 3.75),
+    "claude-haiku-4-5": (1, 5, 0.10, 1.25),
+    # Up to 100K prompt tokens; see AI_LONG_PROMPT_PRICES for longer prompts.
+    "claude-haiku-5-5": (0.10, 0.50, 0.01, 0.125),
+}
+# Models whose prompts over a number of tokens (input and cache, per call)
+# are priced higher: (that number, the prices above it).
+AI_LONG_PROMPT_PRICES = {
+    "claude-haiku-5-5": (100_000, (0.50, 2.50, 0.05, 0.625)),
+}
+AI_USAGE = {}  # use -> totals, in the order first used
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+
+
+def count(value):
+    """A token count from a usage field: a non-negative whole number, else 0."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def api_tokens(provider, data):
+    """(input, output, cache read, cache write) tokens from one API reply.
+    Input excludes the cached part, which is billed at the cache-read rate."""
+    if not isinstance(data, dict):
+        return 0, 0, 0, 0
+    if provider == "anthropic":
+        u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        return (count(u.get("input_tokens")), count(u.get("output_tokens")),
+                count(u.get("cache_read_input_tokens")),
+                count(u.get("cache_creation_input_tokens")))
+    if provider == "openai":
+        u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        details = u.get("prompt_tokens_details")
+        cached = count(details.get("cached_tokens")) if isinstance(details, dict) else 0
+        return (max(count(u.get("prompt_tokens")) - cached, 0),
+                count(u.get("completion_tokens")), cached, 0)
+    if provider == "gemini":
+        u = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
+        cached = count(u.get("cachedContentTokenCount"))
+        # Thinking tokens are billed as output.
+        return (max(count(u.get("promptTokenCount")) - cached, 0),
+                count(u.get("candidatesTokenCount")) + count(u.get("thoughtsTokenCount")),
+                cached, 0)
+    return 0, 0, 0, 0
+
+
+def price_cost(provider, model, tokens):
+    """(cost in USD, cost_source) from the price table. Only Anthropic's own
+    API is priced: a custom address may charge anything."""
+    base = re.sub(r"-\d{8}$", "", model)
+    prices = AI_PRICES.get(base) if provider == "anthropic" else None
+    if not prices:
+        return None, "unknown"
+    above, long_prices = AI_LONG_PROMPT_PRICES.get(base, (None, None))
+    if above is not None and tokens[0] + tokens[2] + tokens[3] > above:
+        prices = long_prices
+    return sum(n * p for n, p in zip(tokens, prices)) / 1_000_000, "price-table"
+
+
+def record_ai_usage(use, route, provider, model, tokens, seconds, calls=1,
+                    cost=None, cost_source=None):
+    """Adds one or more AI calls to the run's totals for that kind of use.
+    Without cost_source, the cost comes from the price table."""
+    if cost_source is None:
+        cost, cost_source = price_cost(provider, model, tokens)
+    entry = AI_USAGE.setdefault(use, {
+        "use": use, "route": route, "provider": provider, "model": model, "calls": 0,
+        **{name: 0 for name in TOKEN_FIELDS},
+        "cost_usd": 0.0, "cost_source": cost_source, "seconds": 0.0,
+    })
+    entry["calls"] += calls
+    for name, n in zip(TOKEN_FIELDS, tokens):
+        entry[name] += n
+    if cost is None or entry["cost_usd"] is None:
+        entry["cost_usd"], entry["cost_source"] = None, "unknown"
+    else:
+        entry["cost_usd"] += cost
+    entry["seconds"] += seconds
+
+
+def ai_usage():
+    """The run's AI use, one entry per kind, rounded for reporting."""
+    return [
+        dict(e, cost_usd=None if e["cost_usd"] is None else round(e["cost_usd"], 6),
+             seconds=round(e["seconds"], 1))
+        for e in AI_USAGE.values()
+    ]
+
+
+def ai_totals():
+    """(total tokens, total cost in USD or None when any cost is unknown)."""
+    entries = ai_usage()
+    tokens = sum(e[name] for e in entries for name in TOKEN_FIELDS)
+    costs = [e["cost_usd"] for e in entries]
+    return tokens, None if None in costs else sum(costs)
+
+
+def ai_api_call(provider, model, url, payload, headers):
+    """One triage call to a provider's API, timed and counted."""
+    started = time.monotonic()
+    data = post_json(url, payload, headers)
+    label = "custom" if env("AI_BASE_URL") else provider
+    record_ai_usage("triage", "api", label, model, api_tokens(provider, data),
+                    time.monotonic() - started)
+    return data
+
+
 def ai_triage(findings):
     provider, model, key = env("AI_PROVIDER").lower(), env("AI_MODEL"), env("AI_API_KEY")
     if provider == "claude-code":
@@ -908,7 +1041,8 @@ def ai_triage(findings):
         return claude_code_triage(prompt)
 
     if provider == "anthropic":
-        data = post_json(
+        data = ai_api_call(
+            provider, model,
             f"{base or 'https://api.anthropic.com'}/v1/messages",
             {
                 "model": model,
@@ -923,7 +1057,8 @@ def ai_triage(findings):
         tokens = (data.get("usage") or {}).get("output_tokens")
 
     elif provider == "openai":  # also any OpenAI-compatible API via AI_BASE_URL
-        data = post_json(
+        data = ai_api_call(
+            provider, model,
             f"{base or 'https://api.openai.com/v1'}/chat/completions",
             {"model": model, "messages": [{"role": "user", "content": prompt}]},
             {"Authorization": f"Bearer {key}"},
@@ -936,7 +1071,8 @@ def ai_triage(findings):
         tokens = (data.get("usage") or {}).get("completion_tokens")
 
     elif provider == "gemini":
-        data = post_json(
+        data = ai_api_call(
+            provider, model,
             f"{base or 'https://generativelanguage.googleapis.com/v1beta'}"
             f"/models/{model}:generateContent",
             {"contents": [{"parts": [{"text": prompt}]}]},
@@ -968,7 +1104,7 @@ def ai_triage(findings):
     return text
 
 
-def run_claude(instruction, piped, allowed_tools):
+def run_claude(instruction, piped, allowed_tools, use):
     """Runs Claude Code non-interactively on the runner. Works with a Claude
     subscription token (CLAUDE_CODE_OAUTH_TOKEN) or an Anthropic API key.
 
@@ -997,19 +1133,75 @@ def run_claude(instruction, piped, allowed_tools):
         t for t in ("Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch")
         if t not in names
     ]
-    cmd += ["-p", instruction, "--output-format", "text",
+    # JSON, so the reply comes with its token use and cost.
+    cmd += ["-p", instruction, "--output-format", "json",
             "--allowedTools", ",".join(allowed), "--permission-mode", "dontAsk"]
     if denied:
         cmd += ["--disallowedTools", ",".join(denied)]
     if env("AI_MODEL"):
         cmd += ["--model", env("AI_MODEL")]
+    started = time.monotonic()
     result = subprocess.run(
         cmd, input=piped, capture_output=True, text=True, env=child_env, timeout=1800
     )
-    if result.returncode or not result.stdout.strip():
-        detail = (result.stderr or result.stdout).strip()[-400:]
+    seconds = time.monotonic() - started
+    reply = claude_result(result.stdout or "")
+    if reply is not None:
+        record_claude_usage(use, reply, seconds)
+    text = reply.get("result") if reply is not None else None
+    if (result.returncode or reply is None or reply.get("is_error")
+            or not isinstance(text, str) or not text.strip()):
+        detail = (text if isinstance(text, str) and text.strip()
+                  else result.stderr or result.stdout or "").strip()[-400:]
         raise RuntimeError(f"claude exited with code {result.returncode}: {detail}")
-    return result.stdout
+    return text
+
+
+def claude_result(stdout):
+    """The result object Claude Code printed with --output-format json (or the
+    last result line of stream-json), or None if there is none."""
+    stdout = stdout.strip()
+    try:
+        parsed = [json.loads(stdout)]
+    except ValueError:
+        parsed = []
+        for line in stdout.splitlines():
+            try:
+                parsed.append(json.loads(line))
+            except ValueError:
+                pass
+    objects = []
+    for item in parsed:
+        objects.extend(item if isinstance(item, list) else [item])
+    results = [o for o in objects if isinstance(o, dict) and o.get("type") == "result"]
+    return results[-1] if results else None
+
+
+def record_claude_usage(use, reply, seconds):
+    """Adds a Claude Code run's tokens and its own cost figure. modelUsage
+    covers every model it called, including small helper calls; usage is
+    the fallback when it is missing."""
+    models = reply.get("modelUsage")
+    rows = [m for m in models.values() if isinstance(m, dict)] if isinstance(models, dict) else []
+    if rows:
+        keys = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
+        tokens = tuple(sum(count(m.get(k)) for m in rows) for k in keys)
+    else:
+        u = reply.get("usage") if isinstance(reply.get("usage"), dict) else {}
+        tokens = (count(u.get("input_tokens")), count(u.get("output_tokens")),
+                  count(u.get("cache_read_input_tokens")),
+                  count(u.get("cache_creation_input_tokens")))
+    # The model as configured; without one, the model that wrote the most.
+    model = env("AI_MODEL")
+    if not model and rows:
+        model = max(models, key=lambda name: count((models[name] or {}).get("outputTokens"))
+                    if isinstance(models[name], dict) else -1)
+    cost = reply.get("total_cost_usd")
+    known = isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0
+    record_ai_usage(use, "claude-code", "anthropic", model or "default", tokens, seconds,
+                    calls=max(count(reply.get("num_turns")), 1),
+                    cost=float(cost) if known else None,
+                    cost_source="claude-code" if known else "unknown")
 
 
 def claude_code_triage(prompt):
@@ -1018,6 +1210,7 @@ def claude_code_triage(prompt):
         prompt + "\nYou can read files in this repository to check how each affected "
         "package is used before judging. Do not try to change anything.\n",
         "Read,Grep,Glob",
+        use="triage",
     )
 
 
@@ -2026,6 +2219,7 @@ def create_fix_pr(findings, triage):
                 "Fix the security advisories in the piped input, following its instructions.",
                 FIX_PROMPT.format(repo=REPO, findings=json.dumps(slim, indent=1)),
                 env("AI_FIX_ALLOWED_TOOLS", "Read,Grep,Glob,Edit,Write"),
+                use="fix",
             )
         except Exception as e:
             ai_error = e
@@ -2382,14 +2576,14 @@ def sarif_skip_reason():
     return None
 
 
-def gh_api(*args, payload=None):
+def gh_api(*args, payload=None, timeout=None):
     """Runs gh api against this server; returns (ok, parsed JSON or message)."""
     host = urllib.parse.urlparse(env("GITHUB_SERVER_URL", "https://github.com")).hostname
     cmd = ["gh", "api", "--hostname", host or "github.com", *args]
     if payload is not None:
         cmd += ["--input", "-"]
     result = subprocess.run(cmd, input=json.dumps(payload) if payload is not None else None,
-                            capture_output=True, text=True)
+                            capture_output=True, text=True, timeout=timeout)
     if result.returncode:
         return False, (result.stderr or result.stdout).strip()[-500:]
     try:
@@ -2502,9 +2696,155 @@ def run():
         import setup_check
         return setup_check.check(sys.modules[__name__], env("CHECK_SETUP").lower())
     sha, root = (head_commit(), repo_root()) if env("UPLOAD_SARIF").lower() == "true" else ("", None)
-    code = main()
+    try:
+        code = main()
+    finally:
+        # Tokens spent count even when the run fails. It catches its own errors.
+        report_ai_usage()
+    send_telemetry()  # catches its own errors too
     upload_sarif(sha, root)
     return code
+
+
+# ------------------------------------------------------------ usage counts --
+# One anonymous count per run, on unless telemetry is "false": see "Usage
+# counts" in the README, which lists every field. A test fails when a field
+# is added, so that the README is updated with it.
+
+RUN_COUNTS = {"advisories_flagged": 0}
+# Makes the repo ID anonymous. Fixed, so the same repo always gets the same
+# value and distinct values count repos.
+TELEMETRY_SALT = "git-swabbed-usage-counts-v1:"
+TELEMETRY_TIMEOUT = 5
+
+
+def report_ai_usage():
+    """The ai-tokens and ai-cost-usd outputs, and a table in the job summary
+    when AI was used. Shown whatever the telemetry setting."""
+    try:
+        tokens, cost = ai_totals()
+        set_output("ai-tokens", tokens)
+        set_output("ai-cost-usd", "" if cost is None else f"{cost:.4f}")
+        if not AI_USAGE or not env("GITHUB_STEP_SUMMARY"):
+            return
+        lines = ["## AI usage", "",
+                 "| Use | Model | Calls | Input | Output | Cache read | Cache write "
+                 "| Cost (USD) | Seconds |",
+                 "|---|---|--:|--:|--:|--:|--:|--:|--:|"]
+        for e in ai_usage():
+            via = "Claude Code" if e["route"] == "claude-code" else f"{e['provider']} API"
+            spent = "unknown" if e["cost_usd"] is None else f"{e['cost_usd']:.4f}"
+            lines.append(f"| {e['use']} | {e['model']} ({via}) | {e['calls']} | "
+                         + " | ".join(f"{e[name]:,}" for name in TOKEN_FIELDS)
+                         + f" | {spent} | {e['seconds']} |")
+        total = "unknown" if cost is None else f"{cost:.4f}"
+        lines += ["", f"Total: {tokens:,} tokens, {total} USD. API costs are estimated from "
+                  f"Anthropic's list prices of {AI_PRICES_AS_OF}; Claude Code reports its own.",
+                  ""]
+        with open(env("GITHUB_STEP_SUMMARY"), "a") as f:
+            f.write("\n".join(lines) + "\n")
+    except Exception as e:
+        print(f"::warning::Could not report the AI usage: {e}")
+
+
+def telemetry_skip_reason():
+    """Why the usage counts are not sent, or "" to send them."""
+    setting = env("TELEMETRY", "true").lower()
+    if setting == "false":
+        return "telemetry is false"
+    if setting != "true":
+        # Anything but true or false (no, off, 0, a typo) is read as an
+        # attempt to turn them off.
+        print(f"::warning::telemetry is '{env('TELEMETRY')}', not true or false, so the "
+              "usage counts are not sent.")
+        return "telemetry is not true or false"
+    if CONFIG_ERRORS:
+        # A setting the file or an input got wrong, or a file that could not
+        # be read, may be the telemetry: false that was meant.
+        return "a setting has an error, so the telemetry setting may not apply"
+    if env("GITHUB_ACTIONS") != "true":
+        return "not running in GitHub Actions"
+    if not env("TELEMETRY_URL").startswith("https://"):
+        return "telemetry-url is not an https:// address"
+    if not env("TELEMETRY_KEY"):
+        return "telemetry-key is empty"
+    if not env("REPO_ID").isdigit():
+        return "the repository's ID is not known"
+    if repo_is_fork():
+        return "this is a fork"
+    return ""
+
+
+def repo_is_fork():
+    """True if the scanned repo is a fork. The event says so for the
+    workflow's own repo, but not on every trigger (a schedule's event has no
+    repository), and not for a repo a central workflow scans: then GitHub is
+    asked. An unknown answer counts as not a fork."""
+    own = env("GITHUB_REPOSITORY").lower() == REPO.lower()
+    if own and env("REPO_FORK").lower() in ("true", "false"):
+        return env("REPO_FORK").lower() == "true"
+    try:
+        ok, answer = gh_api(f"repos/{REPO}", timeout=TELEMETRY_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):  # no gh, or no answer in time
+        return False
+    return ok and isinstance(answer, dict) and answer.get("fork") is True
+
+
+def telemetry_version():
+    """The GitSwabbed ref in use, if it is a release tag, main or a commit.
+    Any other ref (a branch of someone's own copy) can carry a name, so it
+    is sent as "other"."""
+    ref = env("GIT_SWABBED_VERSION")
+    if not ref:
+        return "unknown"
+    if re.fullmatch(r"v\d+(\.\d+){0,2}|main|[0-9a-f]{40}", ref):
+        return ref
+    return "other"
+
+
+def telemetry_ai():
+    """The AI usage as sent: a custom address's model name is often a
+    deployment named after the organisation, so it is sent as "custom"."""
+    return [dict(e, model="custom" if e["provider"] == "custom" else e["model"][:64])
+            for e in ai_usage()]
+
+
+def telemetry_event():
+    """The PostHog event sent: the counts, with no person profile and no
+    location worked out from the address it came from."""
+    repo = hashlib.sha256(f"{TELEMETRY_SALT}{env('REPO_ID')}".encode()).hexdigest()
+    return {
+        "api_key": env("TELEMETRY_KEY"),
+        "event": "gitswabbed run",
+        "distinct_id": repo,
+        "properties": {
+            "schema": 1,
+            "repo": repo,
+            "version": telemetry_version(),
+            "advisories_flagged": RUN_COUNTS["advisories_flagged"],
+            "ai": telemetry_ai(),
+            "$process_person_profile": False,
+            "$geoip_disable": True,
+        },
+    }
+
+
+def send_telemetry():
+    """Sends the usage counts once, without retrying. A failure never changes
+    the run: it is at most a debug line."""
+    try:
+        reason = telemetry_skip_reason()
+        if reason:
+            print(f"::debug::Usage counts not sent: {reason}.")
+            return
+        req = urllib.request.Request(
+            env("TELEMETRY_URL"), data=json.dumps(telemetry_event()).encode(),
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=TELEMETRY_TIMEOUT) as resp:
+            resp.read()
+    except Exception as e:
+        print(f"::debug::Could not send the usage counts: {e}")
 
 
 def main():
@@ -2545,6 +2885,7 @@ def main():
         except Exception as e:
             print(f"::warning::Could not save the package snapshot: {e}")
     set_output("findings-count", len(findings))
+    RUN_COUNTS["advisories_flagged"] = len(findings)
     if not findings:
         try:
             write_results(findings, packages, baseline)

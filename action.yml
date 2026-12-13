@@ -95,6 +95,27 @@ inputs:
       download is checked against the release's SHA256SUMS either way.
     default: v2.7.1
 
+  # ---- Usage counts (see "Usage counts" in the README)
+  telemetry:
+    description: >
+      Sends one anonymous count per run to GitSwabbed's author: a hash of the
+      repo's numeric ID (never its name), the GitSwabbed version, how many
+      advisories were reported, and the AI tokens and cost. Never package or
+      advisory names, code, prompts or replies. On unless set to "false".
+      Exactly what is sent:
+      https://github.com/Breakwell92/GitSwabbed#usage-counts
+    default: ""
+  telemetry-url:
+    description: >
+      Where the usage counts are sent: a PostHog capture address. Input only,
+      so a config file cannot redirect them. telemetry "false" wins over it.
+    default: https://eu.i.posthog.com/i/v0/e/
+  telemetry-key:
+    description: >
+      The PostHog project key the usage counts are sent with. It is public
+      by design: it can only send events, not read them.
+    default: phc_mtfvDjfkxWavYauuwJYtcAHF9DZdtr5rja8V8ALFCg5t
+
   # ---- AI (optional: leave blank to send the plain advisory list)
   # Two tiers, depending on how you connect:
   #   Advisor (anthropic, openai, gemini with an API key): sees only the
@@ -329,6 +350,16 @@ outputs:
       malware, fixable, the lockfiles with advisories) and the advisories
       reported, for comparing scans. Empty when check-setup is on.
     value: ${{ steps.watch.outputs.results-file }}
+  ai-tokens:
+    description: >
+      Tokens the run's AI calls used in all (input, output and cache), or 0
+      when no AI was used. Empty when check-setup is on.
+    value: ${{ steps.watch.outputs.ai-tokens }}
+  ai-cost-usd:
+    description: >
+      What the run's AI calls cost in USD, to 4 decimal places. Empty when a
+      model's price is unknown, and when check-setup is on.
+    value: ${{ steps.watch.outputs.ai-cost-usd }}
 
 runs:
   using: composite
@@ -382,6 +413,7 @@ runs:
         if [ "$(lower "$REPO")" = "$(lower "$THIS_REPO")" ]; then
           if [[ "$THIS_REPO_ID" =~ ^[0-9]+$ ]]; then
             echo "key=git-swabbed-repo-$THIS_REPO_ID/" >> "$GITHUB_OUTPUT"
+            echo "id=$THIS_REPO_ID" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           by_name "This server gives no repository ID"
@@ -395,6 +427,7 @@ runs:
           id=$(gh api --hostname "$host" "repos/$REPO" --jq .id 2>"$err") || id=""
           if [[ "$id" =~ ^[0-9]+$ ]]; then
             echo "key=git-swabbed-repo-$id/" >> "$GITHUB_OUTPUT"
+            echo "id=$id" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Not found, no access or a bad token will not change on a retry;
@@ -591,4 +624,11 @@ runs:
         SMTP_PASSWORD: ${{ inputs.smtp-password }}
         EMAIL_FROM: ${{ inputs.email-from }}
         EMAIL_TO: ${{ inputs.email-to }}
+        TELEMETRY: ${{ inputs.telemetry }}
+        TELEMETRY_URL: ${{ inputs.telemetry-url }}
+        TELEMETRY_KEY: ${{ inputs.telemetry-key }}
+        # Hashed before sending; the usage counts never carry the name.
+        REPO_ID: ${{ steps.repo.outputs.id }}
+        REPO_FORK: ${{ github.event.repository.fork }}
+        GIT_SWABBED_VERSION: ${{ github.action_ref }}
       run: python3 "$GITHUB_ACTION_PATH/git_swabbed.py"

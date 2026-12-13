@@ -32,7 +32,8 @@ MARK = {PASS: "✅", FAIL: "❌", NOT_NEEDED: "➖", UNCHECKED: "⚠️"}
 # file can't set) apart from these, plus the two logins the README keeps in
 # secrets.
 NOT_SECRET = {"ai-base-url", "jira-base-url", "smtp-host", "smtp-tls", "repository",
-              "scan-path", "osv-scanner-version", "config-file", "check-setup"}
+              "scan-path", "osv-scanner-version", "config-file", "check-setup",
+              "telemetry-url", "telemetry-key"}
 LOGINS = {"jira-email", "smtp-username"}
 
 

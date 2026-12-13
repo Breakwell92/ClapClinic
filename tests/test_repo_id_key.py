@@ -68,11 +68,18 @@ n=$(grep -c . {tmp}/gh-calls)
             return open(path).read().splitlines() if os.path.exists(path) else []
         self.gh_calls, self.sleeps = read("gh-calls"), read("sleeps")
         out = read("out")
-        self.assertLessEqual(len(out), 1, out)
+        self.assertLessEqual(len(out), 2, out)
         if not out:
             return None, done.stdout
         self.assertTrue(out[0].startswith("key="))
-        return out[0][4:], done.stdout
+        key = out[0][4:]
+        # The ID goes with every key made from one (the usage counts hash
+        # it), and with no key made from the name.
+        if key.startswith("git-swabbed-repo-"):
+            self.assertEqual(out[1:], [f"id={key[len('git-swabbed-repo-'):-1]}"])
+        else:
+            self.assertEqual(out[1:], [])
+        return key, done.stdout
 
     def test_the_workflows_own_repo_uses_the_context_id_without_gh(self):
         key, out = self.run_step("me/app", gh="exit 1")

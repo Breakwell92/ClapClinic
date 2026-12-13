@@ -13,6 +13,10 @@ notify: [slack, jira, google-sheets]
 # Add a ready-made prompt for a coding agent to each notification.
 agent-prompt: true
 
+# Send GitSwabbed's author an anonymous count per run (on by default). See
+# "Usage counts" in the README for exactly what is sent.
+# telemetry: false
+
 scanning:
   # Report advisories published in the last N days.
   lookback-days: 7

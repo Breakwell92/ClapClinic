@@ -16,7 +16,12 @@ import yaml  # noqa: E402  (the copy bundled with the action)
 INSTALLER = os.path.join(ROOT, "installer", "gh-git-swabbed")
 RUNNER = os.path.join(ROOT, "tests", "run_installer.sh")
 # The with: block when no other input is chosen: only the setup check switch.
-ONLY_CHECK_SETUP = "        with:\n          check-setup: ${{ inputs.check-setup || 'false' }}\n"
+ONLY_CHECK_SETUP = (
+    "        with:\n          check-setup: ${{ inputs.check-setup || 'false' }}\n"
+    "          # Usage counts: set the variable SWAB_TELEMETRY to false (here or\n"
+    "          # for the whole organisation) to turn them off.\n"
+    "          telemetry: ${{ vars.SWAB_TELEMETRY }}\n"
+)
 BASH = shutil.which("bash")
 
 # The installer's questions, in order, for jira + email + anthropic.
@@ -90,6 +95,23 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("slack-webhook-url: ${{ secrets.SWAB_SLACK_WEBHOOK_URL }}", workflow)
         self.assertIn("permissions:\n  contents: read\n", workflow)
         self.assertEqual(self.gh_calls, [])
+
+    def test_usage_counts_stay_on_by_default(self):
+        # The question comes last, after setting secrets; Enter means yes.
+        workflow, config = self.run_installer(["slack", "none", "n", "n", "n", "n", ""])
+        self.assertNotIn("telemetry", config)
+        with open(self.config_path) as f:
+            self.assertIn("\n# telemetry: false\n", f.read())
+        self.assertIn("never its name", self.result.stdout)
+        self.assertEqual(self.with_values(workflow)["telemetry"], "${{ vars.SWAB_TELEMETRY }}")
+
+    def test_answering_no_turns_usage_counts_off_in_the_config(self):
+        _, config = self.run_installer(["slack", "none", "n", "n", "n", "n", "n"])
+        self.assertIs(config["telemetry"], False)
+        self.assertIn("Usage counts are off", self.result.stdout)
+        # Everything else in the file is unchanged.
+        self.assertEqual(config, {"scanning.lookback-days": 7, "notify": ["slack"],
+                                  "telemetry": False})
 
     def test_the_workflow_offers_the_setup_check(self):
         workflow, _ = self.run_installer(["slack", "none", "n", "n", "n", "n"])

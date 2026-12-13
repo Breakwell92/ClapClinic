@@ -216,6 +216,9 @@ jobs:
       - uses: $ACTION
         with:
           check-setup: \${{ inputs.check-setup || 'false' }}
+          # Usage counts: set the variable SWAB_TELEMETRY to false (here or
+          # for the whole organisation) to turn them off.
+          telemetry: \${{ vars.SWAB_TELEMETRY }}
 EOF
   if [ ${#inputs[@]} -gt 0 ]; then
     printf '          %s\n' ${inputs[@]+"${inputs[@]}"}
@@ -242,6 +245,10 @@ EOF
   echo
   echo "# Add a ready-made prompt for a coding agent to each notification."
   on_off $agent_prompt "agent-prompt: true"
+  echo
+  echo "# Anonymous usage counts, on unless false. What is sent: the README's"
+  echo "# \"Usage counts\" section."
+  echo "# telemetry: false"
   cat <<EOF
 
 scanning:
@@ -310,6 +317,18 @@ if [ ${#secrets[@]} -gt 0 ]; then
   else
     echo "Add them later with: gh secret set NAME"
   fi
+fi
+
+# ---- Usage counts. Asked last, so the answers above keep their order.
+echo
+echo "GitSwabbed can send its author one anonymous count per run: a hash of this"
+echo "repo's ID (never its name), the GitSwabbed version, how many advisories were"
+echo "reported, and the AI tokens and cost. Never names, advisories, code or prompts."
+if ! confirm "Send these usage counts?" "y"; then
+  # Rewritten in place, so the file keeps its permissions.
+  updated=$(sed 's/^# telemetry: false$/telemetry: false/' "$config")
+  printf '%s\n' "$updated" > "$config"
+  echo "Usage counts are off: telemetry: false in ${config#"$root"/}."
 fi
 
 echo

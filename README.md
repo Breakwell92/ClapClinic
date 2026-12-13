@@ -8,6 +8,12 @@ where they already work.
 services, but nothing has yet run on GitHub or against the real Slack, Jira,
 Google, AI or scanner services. Test it in a scratch repo before relying on it.
 
+**Sends anonymous usage counts by default.** Each run sends one count: a
+hash of the repo's ID, the version, how many advisories it reported, and its
+AI tokens and cost. Never names, advisories, code or prompts. See
+[Usage counts](#usage-counts) for exactly what's sent, and set
+`telemetry: false` to turn it off.
+
 **Renamed from Clap Clinic in v1.1.0.** Repos set up under the old name keep
 working on `@v1`, apart from the JSON config file, which is no longer read
 (see below):
@@ -414,6 +420,23 @@ up to 30 advisories, leaving out any the fix pull request resolves, and is
 never cut: if a message has no room for it, a pointer to the run summary,
 which always has it, takes its place.
 
+### What the AI costs
+
+Every run that uses AI adds an **AI usage** table to the job summary: for
+triage and for AI fixes, the model, the number of calls, the input, output and
+cache tokens, the cost in USD and the time taken. The `ai-tokens` and
+`ai-cost-usd` outputs give the run's totals. They are there whether or not
+the [usage counts](#usage-counts) are on.
+
+- Tokens are what each service reports: Anthropic's and OpenAI's `usage`,
+  Gemini's `usageMetadata`, and Claude Code's JSON result, which covers every
+  model it called. Gathering code context makes no AI call of its own: the
+  lines it adds are counted in triage's input.
+- Claude Code reports its own cost. For Anthropic's API, the cost is worked
+  out from the list prices in `AI_PRICES` in `git_swabbed.py`, dated in
+  `AI_PRICES_AS_OF`. Any other model, or an `ai-base-url` address, shows its
+  tokens and an unknown cost, and `ai-cost-usd` is then empty.
+
 ## Fix pull requests
 
 `create-pr: true` updates npm (`package-lock.json`) and Composer
@@ -622,6 +645,96 @@ after 7 days unused.
 
 The action's `results-file` output, which the benchmark reads, is a JSON
 file with each scan's counts and advisories, for anyone comparing scans.
+
+## Usage counts
+
+GitSwabbed sends its author one anonymous count per run, so they can see how
+many repos use it, how many advisories it flags, and what the AI costs. It's
+on by default.
+
+### What is sent
+
+One event to [PostHog](https://posthog.com) (EU cloud), after the
+notifications have gone out. A run that finds nothing still sends it, so
+quiet repos count too. It has exactly these fields; a test fails if one is
+added without updating this list:
+
+```json
+{
+  "event": "gitswabbed run",
+  "distinct_id": "<the same value as repo>",
+  "properties": {
+    "schema": 1,
+    "repo": "3f9c…",
+    "version": "v1",
+    "advisories_flagged": 3,
+    "ai": [
+      {
+        "use": "triage",
+        "route": "api",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "calls": 1,
+        "input_tokens": 5120,
+        "output_tokens": 610,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "cost_usd": 0.0163,
+        "cost_source": "price-table",
+        "seconds": 7.4
+      }
+    ],
+    "$process_person_profile": false,
+    "$geoip_disable": true
+  }
+}
+```
+
+- `repo` is a SHA-256 hash of the repository's numeric ID with a fixed
+  GitSwabbed salt. It stays the same across runs and renames, so distinct
+  values count repos, but it can't be turned back into a name. If the ID
+  isn't known (the list of reported advisories is then cached by name),
+  nothing is sent.
+- `version` is the ref the workflow uses GitSwabbed at: a release tag such as
+  `v1` or `v1.2.0`, `main`, or a commit. Any other ref, such as a branch of
+  your own copy, is sent as `other`, since its name could say whose it is.
+- `advisories_flagged` is the `findings-count` output.
+- `ai` has one entry per kind of AI use: `triage` and `fix`. It's empty when
+  no AI was used. Each entry has the figures from
+  [What the AI costs](#what-the-ai-costs). `route` is `api` or
+  `claude-code`. `provider` is `anthropic`, `openai`, `gemini`, or `custom`
+  for an `ai-base-url` address. Neither that address nor its model name
+  (often a deployment named after the organisation) is sent: both are just
+  `custom`. Other model names are sent as configured. `cost_source` is
+  `price-table`, `claude-code` or `unknown` (with `cost_usd` null).
+- The two `$` fields tell PostHog to create no person profile and to work out
+  no location from the request's address.
+
+Nothing else: no repo, org or user names, no package or advisory names, no
+code, prompts or replies, no run links. PostHog receives the runner's IP
+address, as with any request; the project is set to discard it.
+
+### Turning it off
+
+- In the workflow: `telemetry: "false"`.
+- In `.github/git-swabbed.yml`: `telemetry: false`.
+- Any value other than `true` or `false` (such as `no` or `off`) also
+  sends nothing, with a warning; in the config file it's an error.
+- For every repo in an organisation: the example workflows and the installer
+  pass `telemetry: ${{ vars.SWAB_TELEMETRY }}`, so setting the organisation
+  variable `SWAB_TELEMETRY` to `false` turns it off everywhere at once.
+
+It's also never sent from forks, from runs outside GitHub Actions, by
+`check-setup`, or when a setting has an error (in the config file, its
+`telemetry` setting may then not apply). Whether the repo is a fork comes from the run's event, or from
+GitHub when the event doesn't say; no answer counts as not a fork. Sending has a 5-second timeout and is
+never retried. A failure never changes the run: it's at most a debug line in
+the log.
+
+`telemetry-url` and `telemetry-key` say where the counts go. They are inputs
+only, so a config file can't redirect them, and `telemetry: false` wins over
+both. The key is PostHog's public project key: it can send events but not
+read them.
 
 ## Good to know
 

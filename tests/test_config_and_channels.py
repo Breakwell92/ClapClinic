@@ -21,7 +21,7 @@ EXPECTED_INPUT_ONLY = {
     "webhook-url", "webhook-auth-header", "jira-api-token", "smtp-password",
     "google-service-account-json", "ai-base-url", "jira-base-url", "smtp-host",
     "repository", "scan-path", "osv-scanner-version", "config-file", "smtp-tls",
-    "check-setup", "linear-api-key",
+    "check-setup", "linear-api-key", "telemetry-url", "telemetry-key",
 }
 
 

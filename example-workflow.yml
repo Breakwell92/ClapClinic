@@ -42,6 +42,10 @@ jobs:
           # Run by hand with check-setup true (or live) to check the setup
           # first: gh workflow run git-swabbed.yml -f check-setup=true
           check-setup: ${{ inputs.check-setup || 'false' }}
+          # Anonymous usage counts (see "Usage counts" in the README) are on
+          # by default. Set the variable SWAB_TELEMETRY to false, here or for
+          # the whole organisation, to turn them off:
+          telemetry: ${{ vars.SWAB_TELEMETRY }}
           # Non-sensitive settings can instead live in .github/git-swabbed.yml
           # in the repo (see example-config.yml). Anything set here wins.
           # Days back to look for new advisories (default 7):
