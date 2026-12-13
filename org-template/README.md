@@ -4,7 +4,7 @@ This repo is a template. It runs [GitSwabbed](https://github.com/Breakwell92/Git
 across every repo in a GitHub organisation or personal account, from one
 central repo. Every day it checks each repo's dependencies for newly published
 security advisories, and tells you about the ones that affect you: in Slack,
-Jira, email, a webhook, GitHub issues or a Google Sheet. The other repos need
+Jira, Linear, email, a webhook, GitHub issues or a Google Sheet. The other repos need
 no changes.
 
 > This repo is generated from [`org-template/`](https://github.com/Breakwell92/GitSwabbed/tree/main/org-template)
@@ -52,7 +52,7 @@ The link can't choose repositories, so on the form:
 - under **Repository access**, choose **Only select repositories** and pick
   the repos to watch. Every private repo you pick is scanned.
 
-If you'll only use Slack, email, Jira, a webhook or Google Sheets, read-only
+If you'll only use Slack, email, Jira, Linear, a webhook or Google Sheets, read-only
 access is enough: set Contents to read-only and leave out Issues and Pull
 requests.
 
@@ -89,6 +89,7 @@ It sends them to Slack and a webhook by default:
 | Webhook | `webhook` | `SWAB_WEBHOOK_URL` |
 | GitHub issues in each repo | `github-issue` | none: it uses `SWAB_ORG_TOKEN` |
 | Jira | `jira` | `SWAB_JIRA_EMAIL`, `SWAB_JIRA_API_TOKEN` |
+| Linear | `linear` | `SWAB_LINEAR_API_KEY` |
 | Email | `email` | `SWAB_SMTP_USERNAME`, `SWAB_SMTP_PASSWORD` (if your server needs a login) |
 | Google Sheets | `google-sheets` | `SWAB_GOOGLE_SERVICE_ACCOUNT_JSON` |
 
@@ -100,6 +101,10 @@ The lines to add for each channel:
           jira-project-key: SEC
           jira-email: ${{ secrets.SWAB_JIRA_EMAIL }}
           jira-api-token: ${{ secrets.SWAB_JIRA_API_TOKEN }}
+
+          # Linear
+          linear-api-key: ${{ secrets.SWAB_LINEAR_API_KEY }}
+          linear-team: SEC
 
           # Email
           smtp-host: smtp.example.com
@@ -114,8 +119,8 @@ The lines to add for each channel:
           google-service-account-json: ${{ secrets.SWAB_GOOGLE_SERVICE_ACCOUNT_JSON }}
 ```
 
-`jira-base-url` and `smtp-host` must go here. `jira-project-key`, `email-to`
-and `google-sheets-id` can instead go in a repo's own
+`jira-base-url` and `smtp-host` must go here. `jira-project-key`,
+`linear-team`, `email-to` and `google-sheets-id` can instead go in a repo's own
 `.github/git-swabbed.yml`, to send that repo's findings elsewhere.
 
 **Fix pull requests:** add `create-pr: "true"` in both places `notify:`

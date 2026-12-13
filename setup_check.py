@@ -6,7 +6,7 @@ opens nothing, writes nothing and saves no cache (action.yml skips the
 scan and cache steps). Secrets are only ever reported as present or missing.
 
 "live" also confirms each credential with calls that only read: Jira's
-/myself, an SMTP log-in with nothing sent, the Google Sheet's title, the AI
+/myself, Linear's team (and project, state, assignee and labels), an SMTP log-in with nothing sent, the Google Sheet's title, the AI
 provider's model list. For GitHub write access it sends an empty request
 (to create an issue, a pull request, a branch or a code scanning upload):
 GitHub answers 403 when the token may not, and 422 (the request is
@@ -292,6 +292,15 @@ def live_jira(gs):
     return http_result(status, body, f"signed in, and project {key} exists", "can't read the project")
 
 
+def live_linear(gs):
+    """Linear's lookups are the ones a real run makes, all queries."""
+    try:
+        _, found, warnings = gs.linear_resolve()
+    except RuntimeError as e:
+        return FAIL, str(e)
+    return PASS, "signed in; found " + found + "".join(f". Warning: {w}" for w in warnings)
+
+
 def live_email(gs):
     try:
         with gs.smtp_open():
@@ -398,6 +407,7 @@ def live_github(gs, report, writes):
 
 
 LIVE_CHANNELS = {"slack": live_slack, "webhook": live_webhook, "jira": live_jira,
+                 "linear": live_linear,
                  "email": live_email, "google-sheets": live_sheets}
 
 
@@ -437,6 +447,11 @@ def check(gs, mode):
     report = Report(gs)
     check_settings(gs, report)
     used, channels = check_channels(gs, report)
+    if "linear" in used:
+        try:
+            gs.linear_priority([])
+        except RuntimeError as e:
+            report.add("linear", "linear-priority", FAIL, str(e))
     provider = check_ai(gs, report)
     writes = needed_writes(gs, used)
     check_fixes(gs, report, writes)

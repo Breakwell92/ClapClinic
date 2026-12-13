@@ -238,6 +238,26 @@ class GoogleSheetsAndPrPermissionTest(unittest.TestCase):
         self.assertIn("needs these repository secrets:\n  SWAB_GOOGLE_SERVICE_ACCOUNT_JSON\n",
                       self.result.stdout)
 
+    def test_linear_team_project_and_secret(self):
+        # channels, team, project, AI, fix PRs, agent prompt, Security tab, set secrets now
+        workflow, config = self.run_installer(
+            ["linear", "", "Security: app's", "none", "n", "n", "n", "n"])
+        self.assertEqual(config, {
+            "scanning.lookback-days": 7, "linear.team": "SEC",
+            "linear.project": "Security: app's", "notify": ["linear"],
+        })
+        self.assertIn("          linear-api-key: ${{ secrets.SWAB_LINEAR_API_KEY }}\n", workflow)
+        self.assertIn("needs these repository secrets:\n  SWAB_LINEAR_API_KEY\n", self.result.stdout)
+        with open(self.config_path) as f:
+            self.assertIn("  # priority: auto", f.read())
+
+    def test_linear_project_can_be_skipped(self):
+        _, config = self.run_installer(["linear", "ENG", "", "none", "n", "n", "n", "n"])
+        self.assertEqual((config["linear.team"], "linear.project" in config), ("ENG", False))
+        # The skipped project is offered, commented out.
+        with open(self.config_path) as f:
+            self.assertIn("  # project: Security\n", f.read())
+
     def test_google_sheets_tab_defaults_to_sheet1(self):
         _, config = self.run_installer(["google-sheets", "id", "", "none", "n", "n", "n", "n"])
         self.assertEqual(config["google-sheets.tab"], "Sheet1")

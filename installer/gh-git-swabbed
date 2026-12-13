@@ -60,12 +60,12 @@ echo
 inputs=()       # lines for the workflow's "with:" block
 secrets=()      # secrets the user must add
 # Settings for the config file, written grouped by service at the end.
-notify_list="" jira_key="" email_to="" sheet_id="" sheet_tab=""
+notify_list="" jira_key="" linear_team="" linear_project="" email_to="" sheet_id="" sheet_tab=""
 ai_provider="" ai_model="" create_pr=false agent_prompt=false upload_sarif=false
 permissions=("contents: read")
 
 # ---- Notifications
-channels=$(ask "Notification channels, comma separated (slack, jira, email, webhook, github-issue, google-sheets)" "slack")
+channels=$(ask "Notification channels, comma separated (slack, jira, linear, email, webhook, github-issue, google-sheets)" "slack")
 IFS=',' read -ra chosen <<< "$channels"
 for channel in ${chosen[@]+"${chosen[@]}"}; do
   channel=$(echo "$channel" | tr -d '[:space:]')
@@ -80,6 +80,13 @@ for channel in ${chosen[@]+"${chosen[@]}"}; do
       inputs+=('jira-api-token: ${{ secrets.SWAB_JIRA_API_TOKEN }}')
       jira_key=$(ask "Jira project key" "SEC")
       secrets+=("SWAB_JIRA_EMAIL" "SWAB_JIRA_API_TOKEN")
+      ;;
+    linear)
+      inputs+=('linear-api-key: ${{ secrets.SWAB_LINEAR_API_KEY }}')
+      linear_team=$(ask "Linear team key" "SEC")
+      [ -n "$linear_team" ] || die "Linear needs a team key."
+      linear_project=$(ask "Linear project (optional, Enter to skip)")
+      secrets+=("SWAB_LINEAR_API_KEY")
       ;;
     email)
       inputs+=("smtp-host: $(yaml_str "$(ask "SMTP server" "smtp.example.com")")")
@@ -229,7 +236,7 @@ case $ACTION in *@*) action_ref=${ACTION##*@} ;; *) action_ref=main ;; esac
 # Every setting: https://github.com/${ACTION%%@*}/blob/${action_ref}/example-config.yml
 # Uncomment a line to use it.
 
-# Channels to notify: slack, jira, email, webhook, github-issue,
+# Channels to notify: slack, jira, linear, email, webhook, github-issue,
 # google-sheets, or auto (every channel whose settings are present).
 EOF
   if [ -n "$notify_list" ]; then echo "notify: [$notify_list]"; else echo "# notify: [slack]"; fi
@@ -263,6 +270,16 @@ EOF
   if $create_pr; then echo "  create-pr: true"; else echo "  # create-pr: true"; fi
   if [ -n "$jira_key" ]; then
     printf '\njira:\n  project-key: %s\n  # labels: [security]\n' "$(yaml_str "$jira_key")"
+  fi
+  if [ -n "$linear_team" ]; then
+    printf '\nlinear:\n  team: %s\n' "$(yaml_str "$linear_team")"
+    if [ -n "$linear_project" ]; then
+      printf '  project: %s\n' "$(yaml_str "$linear_project")"
+    else
+      echo "  # project: Security"
+    fi
+    echo "  # labels: [security]"
+    echo "  # priority: auto              # from severity; or none, or 0 to 4"
   fi
   if [ -n "$email_to" ]; then
     printf '\nemail:\n  to: %s\n' "$(yaml_str "$email_to")"

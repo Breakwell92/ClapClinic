@@ -6,7 +6,7 @@
 # they're sent to can't go here: pass them to the action from secrets.
 # Uncomment a line to use it.
 
-# Channels to notify: slack, jira, email, webhook, github-issue,
+# Channels to notify: slack, jira, linear, email, webhook, github-issue,
 # google-sheets, or auto (every channel whose settings are present).
 notify: [slack, jira, google-sheets]
 
@@ -52,6 +52,14 @@ jira:
   labels: [security, ai-agent]
   assignee-account-id: 5b10ac8d82e05b22cc7d4ef5
   # email: security-bot@example.com
+
+# linear:
+#   team: SEC                   # the team's key, or its ID
+#   project: Security           # a project name or ID
+#   labels: [security]          # a missing label is warned about, not fatal
+#   assignee: dev@example.com   # an email or user ID
+#   state: Triage               # default: the team's default state
+#   priority: auto              # auto (from severity), none, or 0 to 4
 
 # email:
 #   to: security@example.com
