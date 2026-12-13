@@ -94,6 +94,10 @@ jobs:
           # Run by hand with check-setup true (or live) to check the setup
           # for every repo first; live also checks the token can reach each.
           check-setup: ${{ inputs.check-setup || 'false' }}
+          # Anonymous usage counts (see "Usage counts" in the README) are on
+          # by default. Set the variable SWAB_TELEMETRY to false, here or for
+          # the whole organisation, to turn them off:
+          telemetry: ${{ vars.SWAB_TELEMETRY }}
 
           # Everything else is set once here and applies to every repo.
           # See example-workflow.yml for the full list of options, except

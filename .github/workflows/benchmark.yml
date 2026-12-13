@@ -147,6 +147,8 @@ jobs:
           create-pr: "false"
           upload-sarif: "false"
           fail-on-findings: "false"
+          # These are other people's repos: they must not count as installs.
+          telemetry: "false"
       - name: Record the result
         if: always()
         env:

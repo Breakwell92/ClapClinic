@@ -192,7 +192,7 @@ class AiFixGitSettingsTest(FixPrTestCase):
             f.write("[core]\n\tbare = false\n")
 
     def run_with_ai(self, ai_writes=None, ai_error=None):
-        def fake_claude(*args):
+        def fake_claude(*args, **kwargs):
             self.git_calls_before_ai = len(self.git_calls)
             for path, text in (ai_writes or {}).items():
                 os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -262,7 +262,7 @@ class AiFixLimitTest(FixPrTestCase):
             findings.append(f)
         prompts = []
 
-        def fake_claude(instruction, prompt, tools):
+        def fake_claude(instruction, prompt, tools, use):
             prompts.append(prompt)
             return "Changed package.json."
 

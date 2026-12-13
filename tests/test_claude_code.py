@@ -1,4 +1,5 @@
 """Offline tests for how run_claude() installs and starts Claude Code."""
+import json
 import os
 import subprocess
 import sys
@@ -23,7 +24,7 @@ class RunClaudeInstallTest(GitSwabbedTestCase):
         def run(args, **kwargs):
             if args[0] == "npm":
                 return completed(args, install_returncode, stderr="npm ERR! boom")
-            return completed(args, stdout="triage text")
+            return completed(args, stdout=json.dumps({"type": "result", "result": "triage text"}))
         return mock.MagicMock(side_effect=run)
 
     def test_version_constant_is_pinned(self):
@@ -33,7 +34,7 @@ class RunClaudeInstallTest(GitSwabbedTestCase):
         run = self.fake_run()
         with mock.patch.object(self.cc.shutil, "which", return_value=None), \
                 mock.patch.object(self.cc.subprocess, "run", run):
-            out = self.cc.run_claude("do it", "input", "Read")
+            out = self.cc.run_claude("do it", "input", "Read", use="triage")
 
         self.assertEqual(out, "triage text")
         self.assertEqual(run.call_count, 2)
@@ -48,7 +49,7 @@ class RunClaudeInstallTest(GitSwabbedTestCase):
         with mock.patch.object(self.cc, "CLAUDE_CODE_VERSION", "9.9.9"), \
                 mock.patch.object(self.cc.shutil, "which", return_value=None), \
                 mock.patch.object(self.cc.subprocess, "run", run):
-            self.cc.run_claude("do it", "input", "Read")
+            self.cc.run_claude("do it", "input", "Read", use="triage")
 
         self.assertEqual(
             run.call_args_list[0].args[0][-1], "@anthropic-ai/claude-code@9.9.9"
@@ -58,7 +59,7 @@ class RunClaudeInstallTest(GitSwabbedTestCase):
         run = self.fake_run()
         with mock.patch.object(self.cc.shutil, "which", return_value="/usr/bin/claude"), \
                 mock.patch.object(self.cc.subprocess, "run", run):
-            self.cc.run_claude("do it", "input", "Read")
+            self.cc.run_claude("do it", "input", "Read", use="triage")
 
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[0][0], "claude")
@@ -68,7 +69,7 @@ class RunClaudeInstallTest(GitSwabbedTestCase):
         with mock.patch.object(self.cc.shutil, "which", return_value=None), \
                 mock.patch.object(self.cc.subprocess, "run", run):
             with self.assertRaisesRegex(RuntimeError, "could not install Claude Code"):
-                self.cc.run_claude("do it", "input", "Read")
+                self.cc.run_claude("do it", "input", "Read", use="triage")
 
         self.assertEqual(run.call_count, 1)
 
