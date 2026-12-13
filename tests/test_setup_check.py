@@ -448,6 +448,14 @@ class ReviewFixesTest(SetupCheckTestCase):
         self.assertEqual(code, 0)
         self.assertIn("can't be read", rows[("GitHub", "Actions may open pull requests")][1])
 
+    def test_an_outage_reading_the_repo_is_not_blamed_on_the_token(self):
+        env = {**JIRA, "GH_TOKEN": SECRET, "CREATE_PR": "true"}
+        for answer in ((502, "HTTP 502"), (None, "gh api timed out")):
+            with self.subTest(answer=answer):
+                code, rows, _, _ = self.run_check(env, "live", http=responses(self.JIRA_OK),
+                                                  gh=gh_answers({("GET", "repos/acme/app"): answer}))
+                self.assertEqual((code, self.status("GitHub", "read acme/app")), (0, "not checked"))
+
     def test_a_bad_repository_is_not_sent_to_gh(self):
         code, rows, _, _ = self.run_check({**JIRA, "GH_TOKEN": SECRET, "CREATE_PR": "true",
                                            "WATCH_REPOSITORY": "acme/app/../x"}, "live",

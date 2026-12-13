@@ -348,6 +348,10 @@ def live_github(gs, report, writes):
         report.add("GitHub", "repository", FAIL, f"must be owner/name, not {repo!r}")
         return
     status, out = gh_api(f"repos/{repo}")
+    if status is None or status >= 500:
+        # A timeout or an outage says nothing about the token.
+        report.add("GitHub", f"read {repo}", UNCHECKED, f"GitHub didn't answer clearly: {out[-200:]}")
+        return
     if status != 200:
         report.add("GitHub", f"read {repo}", FAIL,
                    f"the token can't read the repo ({out[-200:]}). Give it access to {repo}")
@@ -402,7 +406,7 @@ def write_report(gs, report, mode):
         # workflow_data keeps a server's text from starting a workflow command.
         print(f"{status.upper():12} {gs.workflow_data(line)}")
     for area, item, _, detail in failed:
-        print(f"::error::Setup check: {area} {item}: {gs.workflow_data(detail)}")
+        print(f"::error::Setup check: {gs.workflow_data(f'{area} {item}: {detail}')}")
     summary = gs.env("GITHUB_STEP_SUMMARY")
     if summary:
         cell = lambda text: re.sub(r"[\r\n]+", " ", str(text)).replace("|", "\\|")
