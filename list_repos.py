@@ -31,6 +31,8 @@ MATRIX_LIMIT = 256
 NAME = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*/)?[A-Za-z0-9_.][A-Za-z0-9_.-]*$")
 # gh repo list returns at most this many repos a call, newest pushed first.
 LIST_LIMIT = 4000
+# Internal repos are listed through GitHub search, which stops at 1000.
+SEARCH_LIMIT = 1000
 SETTINGS = {"public-repos", "missing-repos"}
 
 
@@ -106,7 +108,7 @@ def public_setting(value, owner, where):
         item = item.strip()
         if item.lower() in ("none", "all"):
             raise ListError(f"{where}: {item!r} can't be in a list; use it on its own, "
-                            "or write owner/{item} for a repo of that name")
+                            f"or write owner/{item} for a repo of that name")
         names.append(item if "/" in item else f"{owner}/{item}")
     unique = {}
     for name in names:
@@ -141,8 +143,9 @@ def owner_repos(owner, visibility):
     if code:
         raise ListError(f"Could not list the {visibility} repos of {owner}: {err.strip() or out.strip()}")
     repos = json.loads(out or "[]")
-    if len(repos) >= LIST_LIMIT:
-        raise ListError(f"{owner} has {LIST_LIMIT} or more {visibility} repos the token can see, "
+    limit = SEARCH_LIMIT if visibility == "internal" else LIST_LIMIT
+    if len(repos) >= limit:
+        raise ListError(f"{owner} has {limit} or more {visibility} repos the token can see, "
                         "more than can be listed. Narrow the token's repository access.")
     return repos
 

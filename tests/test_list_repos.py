@@ -159,6 +159,7 @@ class SettingTest(unittest.TestCase):
                 with self.assertRaises(lr.ListError) as cm:
                     lr.public_setting(value, "acme", "where")
                 self.assertTrue(str(cm.exception).startswith("where"), cm.exception)
+                self.assertNotIn("{item}", str(cm.exception))
 
     def test_missing_repos_values(self):
         self.assertEqual(lr.missing_setting(None, "x"), "warn")
@@ -221,8 +222,9 @@ if args[:2] == ["repo", "list"]:
         sys.stderr.write("HTTP 401: Bad credentials\n"); sys.exit(1)
     visibility = args[args.index("--visibility") + 1].upper()
     repos = [r for r in data["owner"] if r["visibility"] == visibility]
-    if data.get("list_full"):
-        repos = repos * int(args[args.index("--limit") + 1])
+    full = data.get("list_full")
+    if full and full[0] == visibility:
+        repos = [repos[0]] * full[1]
     print(json.dumps(repos)); sys.exit(0)
 if args[:2] == ["repo", "view"]:
     if data.get("view_fails"):
@@ -319,10 +321,16 @@ class RunTest(unittest.TestCase):
         self.assertIsNone(listed)
 
     def test_a_list_as_long_as_the_limit_fails_rather_than_dropping_repos(self):
-        result, listed = self.run_list(list_full=True)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(f"::error::acme has {lr.LIST_LIMIT} or more private repos", result.stdout)
-        self.assertIsNone(listed)
+        # gh never returns more than the limit, so exactly the limit means cut off.
+        for visibility, limit in (("PRIVATE", lr.LIST_LIMIT), ("INTERNAL", lr.SEARCH_LIMIT)):
+            with self.subTest(visibility=visibility):
+                result, listed = self.run_list(list_full=[visibility, limit])
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"::error::acme has {limit} or more {visibility.lower()} repos",
+                              result.stdout)
+                self.assertIsNone(listed)
+        result, _ = self.run_list(list_full=["INTERNAL", lr.SEARCH_LIMIT - 1])
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_the_central_config_is_not_loaded_as_scan_settings(self):
         # Importing git_swabbed must not read the central config as if it were
