@@ -387,6 +387,19 @@ class RaiseManifestFloorsTest(GitSwabbedTestCase):
         self.assertEqual([(c["package"], c["reason"]) for c in left],
                          [("lodash", "npm overrides also sets its version")])
         self.assertEqual(read("package.json"), WITH_OVERRIDES)
+        # A key qualified with a version counts too.
+        for key in ("lodash@^4.17.0", "lodash@4"):
+            with self.subTest(key):
+                write("package.json", WITH_OVERRIDES.replace('"lodash": "^4.17.0"\n  }\n}',
+                                                             f'"{key}": "4.17.21"\n  }}\n}}'))
+                _, left = self.cc.raise_manifest_floors([finding("lodash")], [])
+                self.assertEqual([c["reason"] for c in left],
+                                 ["npm overrides also sets its version"])
+
+    def test_a_root_package_json_that_is_not_an_object_changes_nothing(self):
+        self.npm_project()
+        write("package.json", "[]\n")
+        self.assertEqual(self.cc.raise_manifest_floors([finding("lodash")], []), ([], []))
 
     def test_lockfile_entries_outside_the_project_are_ignored(self):
         self.npm_project("web")

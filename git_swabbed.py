@@ -2579,13 +2579,15 @@ def raise_manifest_floors(resolved, findings, skip=()):
             [e for lists in events for e in lists])
         # npm refuses an override that differs from a direct dependency's
         # requirement, so a package the root overrides is left to a person.
-        overrides = {} if composer else read_json(
-            os.path.join(os.path.dirname(lockfile) or ".", "package.json")).get("overrides")
+        root = {} if composer else read_json(
+            os.path.join(os.path.dirname(lockfile) or ".", "package.json"))
+        overrides = root.get("overrides") if isinstance(root, dict) else None
         for manifest, section, key, spec, locked in direct_requirements(lockfile, package):
             if manifest in skip:
                 continue
             new, why = raised_requirement(spec, locked, composer, intervals)
-            if new and isinstance(overrides, dict) and key in overrides:
+            if new and isinstance(overrides, dict) and any(
+                    o == key or o.startswith(key + "@") for o in overrides):
                 new, why = None, "npm overrides also sets its version"
             change = {"manifest": manifest, "section": section, "package": key, "old": spec,
                       "new": new, "lockfile": lockfile, "ids": sorted(ids)}
