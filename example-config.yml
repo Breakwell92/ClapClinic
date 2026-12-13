@@ -38,6 +38,8 @@ ai:
   # model: claude-sonnet-5-5
   # Let the AI read the code that uses each affected package.
   code-context: true
+  # End each notification with the run's AI tokens and cost.
+  # usage-in-notifications: false
 
 fixes:
   # Open pull requests that update affected npm and Composer dependencies.

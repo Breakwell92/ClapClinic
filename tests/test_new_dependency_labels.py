@@ -139,13 +139,14 @@ class GoogleSheetsTest(LabelTestCase):
             self.cc.notify_google_sheets("title", "body", {"findings": findings, "pr_url": ""})
         return sent[0]["values"]
 
-    def test_new_dependency_is_the_last_column(self):
+    def test_new_dependency_is_column_o(self):
+        # Column O since it was added; later columns go after it.
         header, added, normal = self.rows(self.findings)
-        self.assertEqual(header[-1], "New dependency")
+        self.assertEqual(header[14], "New dependency")
         self.assertEqual(len(added), len(header))
         self.assertEqual(len(normal), len(header))
-        self.assertEqual((added[4], added[-1]), ("GHSA-new1", "yes"))
-        self.assertEqual((normal[4], normal[-1]), ("GHSA-old1", "no"))
+        self.assertEqual((added[4], added[14]), ("GHSA-new1", "yes"))
+        self.assertEqual((normal[4], normal[14]), ("GHSA-old1", "no"))
 
     def test_existing_columns_keep_their_places(self):
         header = self.rows(self.findings)[0]
@@ -157,7 +158,7 @@ class GoogleSheetsTest(LabelTestCase):
 
     def test_header_is_not_repeated_on_a_sheet_with_rows(self):
         rows = self.rows(self.findings, sheet_is_empty=False)
-        self.assertEqual([r[-1] for r in rows], ["yes", "no"])
+        self.assertEqual([r[14] for r in rows], ["yes", "no"])
 
 
 if __name__ == "__main__":

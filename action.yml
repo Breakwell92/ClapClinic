@@ -154,6 +154,12 @@ inputs:
       package, so it can judge whether you use the vulnerable code. Set to
       "false" to keep source lines out of the prompt.
     default: ""
+  ai-usage-in-notifications:
+    description: >
+      "true" (the default) ends each notification from a run that used AI
+      with its tokens and cost, adds them to the webhook (ai_usage) and the
+      Google Sheets log, and to the fix pull request. "false" leaves them out.
+    default: ""
 
   # ---- Fix pull requests (opt-in)
   create-pr:
@@ -580,6 +586,7 @@ runs:
         AI_API_KEY: ${{ inputs.ai-api-key }}
         AI_BASE_URL: ${{ inputs.ai-base-url }}
         AI_CODE_CONTEXT: ${{ inputs.ai-code-context }}
+        AI_USAGE_IN_NOTIFICATIONS: ${{ inputs.ai-usage-in-notifications }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
         CREATE_PR: ${{ inputs.create-pr }}
         AI_FIX: ${{ inputs.ai-fix }}
