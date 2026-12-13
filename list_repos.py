@@ -26,7 +26,11 @@ import sys
 
 # GitHub runs at most 256 jobs from one matrix.
 MATRIX_LIMIT = 256
-NAME = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$")
+# An owner starts with a letter or digit, and a repo name can't start with
+# "-", so no listed name can be read as a gh flag.
+NAME = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*/)?[A-Za-z0-9_.][A-Za-z0-9_.-]*$")
+# gh repo list returns at most this many repos a call, newest pushed first.
+LIST_LIMIT = 4000
 SETTINGS = {"public-repos", "missing-repos"}
 
 
@@ -65,8 +69,10 @@ def read_config(path):
         raise ListError(git_swabbed.yaml_error(path, e))
     except RecursionError:
         raise ListError(f"{path} is nested too deeply to read")
-    if not isinstance(config, dict):
+    if config is None:
         return {}
+    if not isinstance(config, dict):
+        raise ListError(f"{path}: the top level must be settings (key: value), not a list or a value")
     section = config.get("organisation")
     if section is None:
         return {}
@@ -98,8 +104,14 @@ def public_setting(value, owner, where):
         if not isinstance(item, str) or not NAME.match(item.strip()):
             raise ListError(f"{where}: {item!r} is not a repo name like owner/name")
         item = item.strip()
+        if item.lower() in ("none", "all"):
+            raise ListError(f"{where}: {item!r} can't be in a list; use it on its own, "
+                            "or write owner/{item} for a repo of that name")
         names.append(item if "/" in item else f"{owner}/{item}")
-    return list(dict.fromkeys(names))
+    unique = {}
+    for name in names:
+        unique.setdefault(name.lower(), name)
+    return list(unique.values())
 
 
 def missing_setting(value, where):
@@ -119,19 +131,26 @@ FIELDS = "nameWithOwner,visibility,isArchived,isFork,viewerPermission"
 WRITE = {"ADMIN", "MAINTAIN", "WRITE"}
 
 
-def owner_repos(owner):
-    """Every repo of owner the token can see, archived repos and forks
-    included (they are filtered later, so they can be counted)."""
-    code, out, err = gh("repo", "list", owner, "--limit", "2000", "--json", FIELDS)
+def owner_repos(owner, visibility):
+    """Every repo of owner with this visibility (private, internal or public)
+    that the token can see, archived repos and forks included (they are
+    filtered later, so they can be counted). Asking by visibility keeps a
+    owner's many public repos from crowding private ones past the limit."""
+    code, out, err = gh("repo", "list", owner, "--visibility", visibility,
+                        "--limit", str(LIST_LIMIT), "--json", FIELDS)
     if code:
-        raise ListError(f"Could not list the repos of {owner}: {err.strip() or out.strip()}")
-    return json.loads(out or "[]")
+        raise ListError(f"Could not list the {visibility} repos of {owner}: {err.strip() or out.strip()}")
+    repos = json.loads(out or "[]")
+    if len(repos) >= LIST_LIMIT:
+        raise ListError(f"{owner} has {LIST_LIMIT} or more {visibility} repos the token can see, "
+                        "more than can be listed. Narrow the token's repository access.")
+    return repos
 
 
 def one_repo(name):
     """The repo's details, or None when it doesn't exist or the token can't
     see it. Any other failure raises ListError."""
-    code, out, err = gh("repo", "view", name, "--json", FIELDS)
+    code, out, err = gh("repo", "view", "--json", FIELDS, "--", name)
     if code == 0:
         return json.loads(out)
     if "Could not resolve to a Repository" in err or "HTTP 404" in err:
@@ -146,10 +165,14 @@ def needs_write():
 
 def build(owner, public, write_needed, list_owner=owner_repos, view=one_repo):
     """Returns (repos, notes, missing): the repo names to scan, lines for the
-    summary, and listed public repos that weren't found."""
+    summary, and listed public repos that weren't found. The owner's public
+    repos are only listed when public is "all"."""
     chosen, owner_public, notes, missing = {}, [], [], []
     archived = forks = 0
-    for repo in list_owner(owner):
+    listed = list_owner(owner, "private") + list_owner(owner, "internal")
+    if public == "all":
+        listed += list_owner(owner, "public")
+    for repo in listed:
         if repo.get("isArchived"):
             archived += 1
         elif repo.get("isFork"):
@@ -178,19 +201,22 @@ def build(owner, public, write_needed, list_owner=owner_repos, view=one_repo):
                 chosen[repo["nameWithOwner"].lower()] = repo
                 found += 1
         notes.append(f"{found} listed public repo(s) added.")
-    left_out = sum(1 for r in owner_public if r["nameWithOwner"].lower() not in chosen)
-    if left_out:
-        reason = "public-repos is none" if public == "none" else "not listed in public-repos"
-        notes.append(f"Skipped {left_out} public repo(s) of {owner}: {reason}.")
+    if public == "none":
+        notes.append(f"Public repos of {owner} are left out: public-repos is none.")
+    elif public != "all":
+        notes.append(f"Other public repos of {owner} are left out: not listed in public-repos.")
     if archived:
         notes.append(f"Skipped {archived} archived repo(s).")
     if forks:
         notes.append(f"Skipped {forks} fork(s).")
     if write_needed:
-        for repo in chosen.values():
-            if repo.get("viewerPermission") not in WRITE:
-                notes.append(f"The token can only read {repo['nameWithOwner']}, so GitHub issues "
-                             "and fix pull requests will fail there.")
+        # viewerPermission is the token's account's role on the repo, not
+        # what a fine-grained token was granted, so this catches only some.
+        read_only = sorted((r["nameWithOwner"] for r in chosen.values()
+                            if r.get("viewerPermission") not in WRITE), key=str.lower)
+        if read_only:
+            notes.append(f"The token's account can only read {len(read_only)} repo(s), so GitHub "
+                         f"issues and fix pull requests will fail there: {', '.join(read_only)}.")
     names = sorted((r["nameWithOwner"] for r in chosen.values()), key=str.lower)
     if len(names) > MATRIX_LIMIT:
         raise ListError(f"{len(names)} repos to scan, but one workflow run can only scan "
@@ -215,7 +241,7 @@ def main():
     names, notes, missing = build(owner, public, needs_write())
 
     for note in notes:
-        level = "warning" if note.startswith(("Listed but not found", "The token can only read")) else "notice"
+        level = "warning" if note.startswith(("Listed but not found", "The token's account can only read")) else "notice"
         print(f"::{level}::{note}")
     summary = env("GITHUB_STEP_SUMMARY")
     if summary:

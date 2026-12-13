@@ -39,25 +39,42 @@ ELSEWHERE = {
 }
 
 
-def build(public, write_needed=False):
+def by_visibility(repos):
+    """A stand-in for owner_repos: the repos of one visibility."""
+    calls = []
+
+    def list_owner(owner, visibility):
+        calls.append(visibility)
+        return [r for r in repos if r["visibility"] == visibility.upper()]
+    list_owner.calls = calls
+    return list_owner
+
+
+def build(public, write_needed=False, list_owner=None):
     return lr.build("acme", public, write_needed,
-                    list_owner=lambda owner: list(OWNER_REPOS),
+                    list_owner=list_owner or by_visibility(OWNER_REPOS),
                     view=lambda name: ELSEWHERE.get(name))
 
 
 class BuildTest(unittest.TestCase):
     def test_default_is_private_and_internal_only(self):
-        names, notes, missing = build("none")
+        list_owner = by_visibility(OWNER_REPOS)
+        names, notes, missing = build("none", list_owner=list_owner)
         self.assertEqual(names, ["acme/app", "acme/intranet"])
         self.assertEqual(missing, [])
+        # Public repos aren't even listed, so they can't crowd out private ones.
+        self.assertEqual(list_owner.calls, ["private", "internal"])
         self.assertIn("2 private or internal repo(s) the token can reach.", notes)
-        self.assertIn("Skipped 2 public repo(s) of acme: public-repos is none.", notes)
-        self.assertIn("Skipped 2 archived repo(s).", notes)
+        self.assertIn("Public repos of acme are left out: public-repos is none.", notes)
+        self.assertIn("Skipped 1 archived repo(s).", notes)
         self.assertIn("Skipped 1 fork(s).", notes)
 
     def test_all_adds_public_repos_but_not_archived_ones_or_forks(self):
-        names, notes, _ = build("all")
+        list_owner = by_visibility(OWNER_REPOS)
+        names, notes, _ = build("all", list_owner=list_owner)
+        self.assertEqual(list_owner.calls, ["private", "internal", "public"])
         self.assertEqual(names, ["acme/app", "acme/intranet", "acme/sdk", "acme/site"])
+        self.assertIn("Skipped 2 archived repo(s).", notes)
         self.assertIn("2 public repo(s): public-repos is all.", notes)
         self.assertFalse(any(n.startswith("Skipped") and "public" in n for n in notes), notes)
 
@@ -66,7 +83,20 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(names, ["acme/app", "acme/intranet", "acme/site", "other/lib"])
         self.assertEqual(missing, [])
         self.assertIn("2 listed public repo(s) added.", notes)
-        self.assertIn("Skipped 1 public repo(s) of acme: not listed in public-repos.", notes)
+        self.assertIn("Other public repos of acme are left out: not listed in public-repos.", notes)
+
+    def test_a_name_listed_twice_in_other_case_is_added_once(self):
+        names, notes, _ = build(["acme/site", "ACME/Site"])
+        self.assertEqual(names.count("acme/site"), 1)
+        self.assertIn("1 listed public repo(s) added.", notes)
+
+    def test_a_listed_repo_whose_real_name_differs_in_case_is_added_once(self):
+        real = repo("Other/Lib", "PUBLIC")
+        names, notes, _ = lr.build("acme", ["other/lib", "OTHER/LIB"], False,
+                                   list_owner=by_visibility([]),
+                                   view=lambda name: real if name.lower() == "other/lib" else None)
+        self.assertEqual(names, ["Other/Lib"])
+        self.assertIn("1 listed public repo(s) added.", notes)
 
     def test_listing_a_private_repo_the_token_reaches_is_fine(self):
         names, notes, missing = build(["ACME/app"])
@@ -87,19 +117,25 @@ class BuildTest(unittest.TestCase):
         self.assertIn("Listed but archived, so skipped: acme/old-site.", notes)
 
     def test_read_only_repos_are_warned_about_only_when_writing_is_needed(self):
-        warning = ("The token can only read acme/site, so GitHub issues and fix pull "
-                   "requests will fail there.")
+        warning = ("The token's account can only read 1 repo(s), so GitHub issues and fix "
+                   "pull requests will fail there: acme/site.")
         self.assertNotIn(warning, build("all", write_needed=False)[1])
         self.assertIn(warning, build("all", write_needed=True)[1])
-        self.assertNotIn("acme/app", " ".join(n for n in build("all", True)[1] if "only read" in n))
+
+    def test_which_roles_count_as_read_only(self):
+        roles = ["ADMIN", "MAINTAIN", "WRITE", "TRIAGE", "READ"]
+        repos = [repo(f"acme/{role.lower()}", permission=role) for role in roles]
+        _, notes, _ = lr.build("acme", "none", True, list_owner=by_visibility(repos), view=lambda n: None)
+        self.assertIn("The token's account can only read 2 repo(s), so GitHub issues and fix "
+                      "pull requests will fail there: acme/read, acme/triage.", notes)
 
     def test_more_than_a_matrix_holds_is_an_error(self):
         many = [repo(f"acme/r{i}") for i in range(lr.MATRIX_LIMIT + 1)]
         with self.assertRaises(lr.ListError) as cm:
-            lr.build("acme", "none", False, list_owner=lambda owner: many, view=lambda n: None)
+            lr.build("acme", "none", False, list_owner=by_visibility(many), view=lambda n: None)
         self.assertIn("257 repos to scan", str(cm.exception))
         exactly = many[:lr.MATRIX_LIMIT]
-        names, _, _ = lr.build("acme", "none", False, list_owner=lambda o: exactly, view=lambda n: None)
+        names, _, _ = lr.build("acme", "none", False, list_owner=by_visibility(exactly), view=lambda n: None)
         self.assertEqual(len(names), lr.MATRIX_LIMIT)
 
 
@@ -110,12 +146,15 @@ class SettingTest(unittest.TestCase):
             (["acme/site", "sdk"], ["acme/site", "acme/sdk"]),
             ("acme/site, sdk,", ["acme/site", "acme/sdk"]),
             (["acme/site", "acme/site"], ["acme/site"]),
+            (["acme/Site", "ACME/site"], ["acme/Site"]),
+            ([".github"], ["acme/.github"]),
         ):
             with self.subTest(value=value):
                 self.assertEqual(lr.public_setting(value, "acme", "x"), expected)
 
     def test_bad_public_repos_values(self):
-        for value in (True, {"a": 1}, 3, ["acme/site", None], ["a/b/c"], "some thing", ["a b"]):
+        for value in (True, {"a": 1}, 3, ["acme/site", None], ["a/b/c"], "some thing", ["a b"],
+                      ["-b/x"], ["--help"], ["acme/-x"], ["all"], "none, all", ["acme/site", "None"]):
             with self.subTest(value=value):
                 with self.assertRaises(lr.ListError) as cm:
                     lr.public_setting(value, "acme", "where")
@@ -148,11 +187,13 @@ class ReadConfigTest(unittest.TestCase):
                          {"public-repos": ["a/b"]})
         self.assertEqual(self.read("slack:\n  mention: x\n"), {})
         self.assertEqual(self.read("organisation:\n  # nothing yet\n"), {})
+        self.assertEqual(self.read("# empty\n"), {})
 
     def test_errors_name_the_setting(self):
         for content, message in (
             ("organisation:\n  public-repo: all\n", "unknown setting 'organisation.public-repo'"),
             ("organisation: all\n", "'organisation' is a section"),
+            ("- a\n", "the top level must be settings"),
             ("organisation:\n  public-repos: [a\n", "not valid YAML"),
             ("organisation:\n  public-repos: all\n  public-repos: none\n", "is set more than once"),
         ):
@@ -178,13 +219,19 @@ args = sys.argv[1:]
 if args[:2] == ["repo", "list"]:
     if data.get("list_fails"):
         sys.stderr.write("HTTP 401: Bad credentials\n"); sys.exit(1)
-    print(json.dumps(data["owner"])); sys.exit(0)
+    visibility = args[args.index("--visibility") + 1].upper()
+    repos = [r for r in data["owner"] if r["visibility"] == visibility]
+    if data.get("list_full"):
+        repos = repos * int(args[args.index("--limit") + 1])
+    print(json.dumps(repos)); sys.exit(0)
 if args[:2] == ["repo", "view"]:
     if data.get("view_fails"):
         sys.stderr.write("HTTP 502: Bad Gateway\n"); sys.exit(1)
-    found = data["view"].get(args[2])
+    if args[-2] != "--":
+        sys.stderr.write("the name must follow --\n"); sys.exit(2)
+    found = data["view"].get(args[-1])
     if found is None:
-        sys.stderr.write("GraphQL: Could not resolve to a Repository with the name '%s'.\n" % args[2]); sys.exit(1)
+        sys.stderr.write("GraphQL: Could not resolve to a Repository with the name '%s'.\n" % args[-1]); sys.exit(1)
     print(json.dumps(found)); sys.exit(0)
 sys.exit(2)
 '''
@@ -210,10 +257,10 @@ class RunTest(unittest.TestCase):
                     "GITHUB_STEP_SUMMARY": self.summary,
                     "CONFIG_FILE": os.path.join(self.folder, "git-swabbed.yml")}
 
-    def run_list(self, config=None, list_fails=False, view_fails=False, **env):
+    def run_list(self, config=None, list_fails=False, view_fails=False, list_full=False, **env):
         with open(self.data, "w") as f:
             json.dump({"owner": OWNER_REPOS, "view": ELSEWHERE, "list_fails": list_fails,
-                       "view_fails": view_fails}, f)
+                       "view_fails": view_fails, "list_full": list_full}, f)
         if config is not None:
             write_config(self.env["CONFIG_FILE"], config)
         result = subprocess.run([sys.executable, os.path.join(REPO_ROOT, "list_repos.py")],
@@ -230,10 +277,12 @@ class RunTest(unittest.TestCase):
         result, listed = self.run_list()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(listed, ["acme/app", "acme/intranet"])
-        self.assertIn("::notice::Skipped 2 public repo(s) of acme: public-repos is none.", result.stdout)
+        self.assertIn("::notice::Public repos of acme are left out: public-repos is none.", result.stdout)
         with open(self.summary) as f:
             summary = f.read()
         self.assertIn("### Repos to scan for acme: 2", summary)
+        self.assertIn("- Public repos of acme are left out: public-repos is none.", summary)
+        self.assertIn("- Skipped 1 archived repo(s).", summary)
         self.assertIn("- acme/intranet", summary)
 
     def test_config_file_chooses_public_repos_and_input_wins(self):
@@ -258,15 +307,30 @@ class RunTest(unittest.TestCase):
         result, _ = self.run_list(config, NOTIFY="slack")
         self.assertNotIn("only read", result.stdout)
         result, _ = self.run_list(config, NOTIFY="slack, github-issue")
-        self.assertIn("::warning::The token can only read acme/site", result.stdout)
+        self.assertIn("::warning::The token's account can only read 1 repo(s)", result.stdout)
         result, _ = self.run_list(config, NOTIFY="slack", CREATE_PR="true")
-        self.assertIn("::warning::The token can only read acme/site", result.stdout)
+        self.assertIn("::warning::The token's account can only read 1 repo(s)", result.stdout)
 
     def test_gh_failure_fails_the_job_with_no_list(self):
         result, listed = self.run_list(list_fails=True)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("::error::Could not list the repos of acme: HTTP 401: Bad credentials", result.stdout)
+        self.assertIn("::error::Could not list the private repos of acme: HTTP 401: Bad credentials",
+                      result.stdout)
         self.assertIsNone(listed)
+
+    def test_a_list_as_long_as_the_limit_fails_rather_than_dropping_repos(self):
+        result, listed = self.run_list(list_full=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"::error::acme has {lr.LIST_LIMIT} or more private repos", result.stdout)
+        self.assertIsNone(listed)
+
+    def test_the_central_config_is_not_loaded_as_scan_settings(self):
+        # Importing git_swabbed must not read the central config as if it were
+        # a scanned repo's settings (and so set NOTIFY and the rest).
+        result, listed = self.run_list({"organisation": {"public-repos": "none"},
+                                        "notify": "github-issue"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Loaded settings", result.stdout)
 
     def test_a_lookup_that_fails_is_not_taken_as_missing(self):
         # Only "not found" counts as a missing repo; a server or token error

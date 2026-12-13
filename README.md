@@ -173,14 +173,22 @@ Workflow templates need an organisation; personal accounts do not have them.
 
   The list step's `public-repos` and `missing-repos` inputs win over the
   file. A listed repo that isn't found is warned about by name and skipped.
-- **Archived repos and forks are skipped.**
+  A listed repo is scanned even if it is a fork or belongs to another owner;
+  only an archived one is skipped. `none` and `all` go on their own, not in
+  a list.
+- **Archived repos and forks are skipped**, unless listed in `public-repos`.
 - **Issues and fix pull requests need write access.** When the
-  `github-issue` channel or `create-pr` is on, each repo the token can only
-  read is warned about, since those fail there. Slack, email, Jira and the
-  other channels only need to read the repo.
+  `github-issue` channel or `create-pr` is on, the list step warns about
+  repos where the token's account only has read access, since those fail
+  there. It can't see what a fine-grained token was granted, so also give
+  the token Issues and Pull requests write access (and Contents write for
+  fix pull requests). Slack, email, Jira and the other channels only need to
+  read the repo.
 
 The list job's summary shows what it found and what it skipped, and why. One
-run scans at most 256 repos, GitHub's limit for a matrix. The list comes from
+run scans at most 256 repos, GitHub's limit for a matrix. An owner with 4000
+or more repos of one visibility that the token can see fails the list rather
+than silently missing some. The list comes from
 the `Breakwell92/GitSwabbed/list-repos@v1` action, which the example workflow
 uses.
 
