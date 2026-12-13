@@ -72,3 +72,10 @@ google-sheets:
 #   # Show advisories as code scanning alerts in the repo's Security tab.
 #   # Needs security-events: write in the workflow's permissions.
 #   upload-sarif: true
+
+# Only in the central repo of the organisation-wide workflow
+# (example-org-workflow.yml): which public repos to scan as well as the
+# private ones the token reaches. A scan ignores this section.
+# organisation:
+#   public-repos: none          # the default; or all, or [your-org/site, sdk]
+#   missing-repos: warn         # or fail, when a listed repo isn't found

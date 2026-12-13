@@ -137,7 +137,7 @@ def yaml_loader():
                 except TypeError:  # an unhashable key; the parent reports it
                     continue
                 if repeated:
-                    raise yaml.constructor.ConstructorError(
+                    raise yaml.MarkedYAMLError(
                         None, None, f"'{key}' is set more than once", key_node.start_mark)
             return super().construct_mapping(node, deep=deep)
 
@@ -245,6 +245,10 @@ def load_config_file():
     for key, value in config.items():
         key = name_of(key, "")
         if key is None:
+            continue
+        if key == "organisation":
+            # Settings for the organisation-wide workflow's repo list, read
+            # by list_repos.py in the central repo. A scan doesn't use them.
             continue
         if key in CONFIG_SECTIONS:
             if value is None:

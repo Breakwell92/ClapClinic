@@ -65,9 +65,10 @@ With no AI configured it still works and sends the plain list.
 | File | Purpose |
 | --- | --- |
 | `action.yml` | The action: every setting, with a description. |
-| `git_swabbed.py` | The logic. Python standard library only. |
+| `git_swabbed.py` | The logic. Python standard library only, apart from `vendor/`. |
 | `example-workflow.yml` | Add to a repo to have it watched. |
 | `example-org-workflow.yml` | One workflow that watches every repo in an organisation. |
+| `list-repos/action.yml`, `list_repos.py` | Lists the repos the organisation-wide workflow scans. |
 | `example-config.yml` | Sample `.github/git-swabbed.yml` settings file, with every setting. |
 | `vendor/` | The bundled copy of PyYAML that reads the settings file. |
 | `installer/gh-git-swabbed` | GitHub CLI extension that sets the action up in a repo. |
@@ -151,24 +152,37 @@ template: put it in the organisation's `.github` repo under
 `workflow-templates`, and it appears under "New workflow" in every repo.
 Workflow templates need an organisation; personal accounts do not have them.
 
-**Which repos it scans.** You don't have to list the repos: by default the
-workflow scans every repo of the owner that its token can see, except
-archived repos and forks. With a fine-grained personal access token, that is
-more than the repos you chose when you made the token:
+**Which repos it scans.**
 
-- **Private repos:** only the ones the token was given access to.
-- **Public repos:** all of them, because a fine-grained token can always read
-  every public repo. So a token limited to five chosen repos still scans
-  every public repo of the owner.
-- **Issues and fix pull requests** need write access. On a public repo the
-  token wasn't given access to, the `github-issue` channel and `create-pr`
-  fail for that repo; the other repos still run. Slack, email, Jira and the
-  other channels only need the scan, so they work there.
+- **Private repos are chosen by the token.** Every private repo the token can
+  reach is scanned (internal repos too, on GitHub Enterprise). To change
+  which, change the token's repository access. With a fine-grained personal
+  access token, that's the repos you picked when making it. A classic token
+  reaches every private repo its user can, so prefer a fine-grained token or
+  a GitHub App, which reaches the repos it is installed on.
+- **Public repos are off unless you choose them.** A fine-grained token can
+  read every public repo, not just the ones it was given, so they are
+  opt-in. Set them in the central repo's `.github/git-swabbed.yml`:
 
-To scan only chosen repos, replace the "List the repos" step's `gh repo list`
-line with a fixed list, as the comment there shows:
-`list='["your-org/app","your-org/api"]'`. A setting for this, which also flags
-listed repos the token can't reach, is planned.
+  ```yaml
+  organisation:
+    public-repos: all                       # every public repo of the owner
+    # public-repos: [your-org/site, sdk]    # or just these (a bare name is the owner's)
+    # missing-repos: fail                   # fail when a listed repo isn't found (default: warn)
+  ```
+
+  The list step's `public-repos` and `missing-repos` inputs win over the
+  file. A listed repo that isn't found is warned about by name and skipped.
+- **Archived repos and forks are skipped.**
+- **Issues and fix pull requests need write access.** When the
+  `github-issue` channel or `create-pr` is on, each repo the token can only
+  read is warned about, since those fail there. Slack, email, Jira and the
+  other channels only need to read the repo.
+
+The list job's summary shows what it found and what it skipped, and why. One
+run scans at most 256 repos, GitHub's limit for a matrix. The list comes from
+the `Breakwell92/GitSwabbed/list-repos@v1` action, which the example workflow
+uses.
 
 ### Checking out with `persist-credentials: false`
 

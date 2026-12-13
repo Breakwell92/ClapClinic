@@ -143,7 +143,7 @@ jobs:
       - name: actionlint the installer split workflow
         run: |
           "$RUNNER_TEMP/actionlint" -no-color .github/workflows/split-installer.yml
-      - name: Parse action.yml
+      - name: Parse action.yml and list-repos/action.yml
         run: |
           python3 -m pip install --disable-pip-version-check pyyaml==6.0.3
           python3 - <<'EOF'
@@ -164,10 +164,11 @@ jobs:
                   return super().construct_mapping(node, deep=deep)
 
 
-          with open("action.yml", encoding="utf-8") as f:
-              action = yaml.load(f, Loader=UniqueKeyLoader)
-          assert isinstance(action, dict), "action.yml is not a mapping"
-          for key in ("name", "description", "runs"):
-              assert key in action, f"action.yml is missing '{key}'"
-          print(f"action.yml OK: {action['name']!r}, runs.using={action['runs'].get('using')!r}")
+          for path in ("action.yml", "list-repos/action.yml"):
+              with open(path, encoding="utf-8") as f:
+                  action = yaml.load(f, Loader=UniqueKeyLoader)
+              assert isinstance(action, dict), f"{path} is not a mapping"
+              for key in ("name", "description", "runs"):
+                  assert key in action, f"{path} is missing '{key}'"
+              print(f"{path} OK: {action['name']!r}, runs.using={action['runs'].get('using')!r}")
           EOF
