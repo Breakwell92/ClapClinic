@@ -21,6 +21,13 @@ whose repos you want watched (your organisation, or your own account), give
 it a name such as `security`, and make it **Private**: its run logs list your
 repos and their advisories.
 
+Until you add the token in step 3, the daily run fails with "The token is
+empty". If you won't finish today, disable **GitSwabbed (all repos)** in the
+Actions tab and enable it again at step 5.
+
+If your organisation only allows selected actions, allow
+`Breakwell92/GitSwabbed/*` (Settings > Actions > General).
+
 ### 2. Make a token
 
 The workflow needs a token that can reach the repos to watch. With a
@@ -54,7 +61,8 @@ requests.
 token can read every public repo, not only the ones you picked.
 
 A classic token works too, but it reaches every private repo its user can see.
-A GitHub App token isn't supported yet.
+GitHub App tokens aren't supported yet: an app's token lasts an hour, so it
+can't be stored as a secret, and the workflow has no step to make one.
 
 ### 3. Add the secrets
 
@@ -65,23 +73,58 @@ In your new repo, add the token as the secret `SWAB_ORG_TOKEN`
 gh secret set SWAB_ORG_TOKEN
 ```
 
-Then choose where findings go. The workflow sends them to Slack and a
-webhook by default; change `notify:` in
-[`.github/workflows/git-swabbed.yml`](.github/workflows/git-swabbed.yml) (it
-appears twice: keep both the same) and add each channel's secret:
+Then choose where findings go, in
+[`.github/workflows/git-swabbed.yml`](.github/workflows/git-swabbed.yml).
+It sends them to Slack and a webhook by default:
 
-| Channel | `notify` name | Secrets and settings |
+1. Set `notify:` to the channels you want, separated by commas. It appears
+   twice, in the list step and in the scan step: keep both the same.
+2. Add each channel's secrets, with `gh secret set NAME`.
+3. Add each channel's lines to the scan step's `with:` block, below
+   `notify:`. Slack and the webhook are already there.
+
+| Channel | `notify` name | Secrets |
 |---|---|---|
 | Slack | `slack` | `SWAB_SLACK_WEBHOOK_URL` |
 | Webhook | `webhook` | `SWAB_WEBHOOK_URL` |
 | GitHub issues in each repo | `github-issue` | none: it uses `SWAB_ORG_TOKEN` |
-| Jira | `jira` | `jira-base-url`, `jira-project-key`, and the secrets `SWAB_JIRA_EMAIL`, `SWAB_JIRA_API_TOKEN` |
-| Email | `email` | `smtp-host`, `email-to`, and the secrets `SWAB_SMTP_USERNAME`, `SWAB_SMTP_PASSWORD` |
-| Google Sheets | `google-sheets` | `google-sheets-id`, and the secret `SWAB_GOOGLE_SERVICE_ACCOUNT_JSON` |
+| Jira | `jira` | `SWAB_JIRA_EMAIL`, `SWAB_JIRA_API_TOKEN` |
+| Email | `email` | `SWAB_SMTP_USERNAME`, `SWAB_SMTP_PASSWORD` (if your server needs a login) |
+| Google Sheets | `google-sheets` | `SWAB_GOOGLE_SERVICE_ACCOUNT_JSON` |
 
-For the settings that aren't secrets, and for AI triage or fix pull requests,
-see the comments in the workflow and
+The lines to add for each channel:
+
+```yaml
+          # Jira
+          jira-base-url: https://your-company.atlassian.net
+          jira-project-key: SEC
+          jira-email: ${{ secrets.SWAB_JIRA_EMAIL }}
+          jira-api-token: ${{ secrets.SWAB_JIRA_API_TOKEN }}
+
+          # Email
+          smtp-host: smtp.example.com
+          smtp-port: 587
+          smtp-username: ${{ secrets.SWAB_SMTP_USERNAME }}
+          smtp-password: ${{ secrets.SWAB_SMTP_PASSWORD }}
+          email-to: security@example.com
+
+          # Google Sheets (share the sheet with the service account's email)
+          google-sheets-id: the-id-from-the-sheet-url
+          google-service-account-json: ${{ secrets.SWAB_GOOGLE_SERVICE_ACCOUNT_JSON }}
+```
+
+`jira-base-url` and `smtp-host` must go here. `jira-project-key`, `email-to`
+and `google-sheets-id` can instead go in a repo's own
+`.github/git-swabbed.yml`, to send that repo's findings elsewhere.
+
+**Fix pull requests:** add `create-pr: "true"` in both places `notify:`
+appears. The token needs Contents and Pull requests write access, and the
+repos must let GitHub Actions open pull requests.
+
+For AI triage and the other options, see the comments in the workflow and
 [GitSwabbed's README](https://github.com/Breakwell92/GitSwabbed#settings).
+The setup check in step 4 says which secret or setting is missing, and
+where to add it.
 
 ### 4. Check the setup
 

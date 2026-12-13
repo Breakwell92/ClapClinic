@@ -148,6 +148,9 @@ jobs:
         run: |
           bash org-template/build.sh "$RUNNER_TEMP/template"
           cd "$RUNNER_TEMP/template"
+          # A git repo, so actionlint checks check-setup.yml's call against
+          # the called workflow's inputs.
+          git init -q .
           "$RUNNER_TEMP/actionlint" -no-color \
             .github/workflows/git-swabbed.yml .github/workflows/check-setup.yml
       - name: Parse action.yml and list-repos/action.yml

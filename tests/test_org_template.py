@@ -51,6 +51,11 @@ class TemplateTest(unittest.TestCase):
     def test_the_setup_check_runs_the_real_workflow(self):
         check = yaml.safe_load(self.read(".github/workflows/check-setup.yml"))
         job = check["jobs"]["check"]
+        # A push (such as a new copy's first commit) checks only once the token is set.
+        self.assertEqual(job["needs"], "ready")
+        self.assertEqual(job["if"], "github.event_name == 'workflow_dispatch' || needs.ready.outputs.token == 'true'")
+        ready = check["jobs"]["ready"]
+        self.assertEqual(ready["steps"][0]["env"], {"PAT": "${{ secrets.SWAB_ORG_TOKEN }}"})
         self.assertEqual(job["uses"], "./.github/workflows/git-swabbed.yml")
         self.assertEqual(job["secrets"], "inherit")
         self.assertEqual(job["with"]["check-setup"], "${{ inputs.check-setup || 'live' }}")
@@ -82,6 +87,39 @@ class TemplateTest(unittest.TestCase):
             self.assertIn(f"secrets.{secret}", workflow)
             self.assertIn(secret, readme)
 
+    def test_the_readme_matches_the_workflow(self):
+        readme = self.read("README.md")
+        workflow = yaml.safe_load(self.read(".github/workflows/git-swabbed.yml"))
+        self.assertEqual(workflow[True]["schedule"], [{"cron": "17 6 * * *"}])
+        self.assertIn("06:17 UTC", readme)
+        self.assertEqual(workflow["jobs"]["watch"]["strategy"]["max-parallel"], 5)
+        self.assertIn("up to 5 at a time", readme)
+        # notify appears twice, and the README says to keep both the same.
+        notify = [s["with"]["notify"] for job in workflow["jobs"].values()
+                  for s in job.get("steps", []) if "notify" in s.get("with", {})]
+        self.assertEqual(notify, ["slack,webhook", "slack,webhook"])
+
+    def test_the_readme_channel_lines_are_real_inputs_with_the_table_secrets(self):
+        with open(os.path.join(ROOT, "action.yml")) as f:
+            inputs = yaml.safe_load(f)["inputs"]
+        readme = self.read("README.md")
+        snippet = readme[readme.index("          # Jira"):]
+        snippet = snippet[:snippet.index("```")]
+        lines = [l.strip() for l in snippet.splitlines() if l.strip() and not l.strip().startswith("#")]
+        self.assertGreaterEqual(len(lines), 11)
+        for line in lines:
+            name, value = line.split(":", 1)
+            self.assertIn(name, inputs)
+            if "secrets." in value:
+                secret = value.split("secrets.")[1].split()[0]
+                self.assertIn(f"`{secret}`", readme)
+
+    def test_the_workflow_reads_inputs_not_event_inputs(self):
+        # Under workflow_call (the setup check), github.event.inputs is empty.
+        text = self.read(".github/workflows/git-swabbed.yml")
+        self.assertNotIn("github.event.inputs", text)
+        self.assertIn("inputs.check-setup", text)
+
     def test_split_publishes_only_from_main_with_the_build_script(self):
         with open(os.path.join(ROOT, ".github", "workflows", "split-template.yml")) as f:
             text = f.read()
@@ -91,6 +129,9 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(split[True]["push"]["paths"],
                          ["org-template/**", "example-org-workflow.yml", ".github/workflows/split-template.yml"])
         self.assertIn('bash "$src/org-template/build.sh" .', text)
+        # Its own token only, not the installer's, which can't reach the template repo.
+        self.assertEqual(text.count("secrets."), 2)
+        self.assertEqual(text.count("secrets.TEMPLATE_REPO_TOKEN"), 2)
         self.assertNotIn("--force", text)
         self.assertNotIn("push -f", text)
 

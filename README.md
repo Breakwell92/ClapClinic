@@ -87,6 +87,20 @@ installer already do. To run your own copy, put `action.yml` and
 `<owner>/<repo>@v1` instead. For a private repo, allow access from other
 repos in its Actions settings.
 
+**The organisation-wide template**, `Breakwell92/git-swabbed-template`, is
+published by `split-template.yml` from `org-template/` on each push to
+`main`. Setting it up once:
+
+1. Create the repo as public and empty, and tick **Template repository** in
+   its settings.
+2. Turn Actions off in it (Settings > Actions > General > Disable actions),
+   so its daily schedule and setup check don't run there. Copies don't
+   inherit this.
+3. Make a fine-grained token with access to that repo only and Contents
+   read and write, and add it to this repo's Actions secrets as
+   `TEMPLATE_REPO_TOKEN` (GitSwabbed's own, like `INSTALLER_REPO_TOKEN`).
+4. Run **Split org template** by hand from this repo's Actions tab.
+
 ## Installing in a repo
 
 There are two ways to add GitSwabbed to a repo you want watched.
@@ -206,8 +220,9 @@ Workflow templates need an organisation; personal accounts do not have them.
   reach is scanned (internal repos too, on GitHub Enterprise). To change
   which, change the token's repository access. With a fine-grained personal
   access token, that's the repos you picked when making it. A classic token
-  reaches every private repo its user can, so prefer a fine-grained token or
-  a GitHub App, which reaches the repos it is installed on.
+  reaches every private repo its user can, so prefer a fine-grained token.
+  GitHub App tokens aren't supported yet: one lasts an hour, so it can't be
+  stored as a secret.
 - **Public repos are off unless you choose them.** A fine-grained token can
   read every public repo, not just the ones it was given, so they are
   opt-in. Set them in the central repo's `.github/git-swabbed.yml`:

@@ -23,7 +23,28 @@ permissions:
   contents: read
 
 jobs:
+  ready:
+    runs-on: ubuntu-latest
+    outputs:
+      token: ${{ steps.token.outputs.set }}
+    steps:
+      - name: Check the token is set
+        id: token
+        env:
+          PAT: ${{ secrets.SWAB_ORG_TOKEN }}
+        run: |
+          if [ -n "$PAT" ]; then
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            echo "::notice::SWAB_ORG_TOKEN isn't set yet, so the setup check was skipped. Add it, then run this workflow by hand."
+          fi
+
   check:
+    needs: ready
+    # A push checks only once the token is set: a new copy of the template
+    # pushes its first commit before you've made the token. Run by hand, it
+    # always checks, and says what's missing.
+    if: github.event_name == 'workflow_dispatch' || needs.ready.outputs.token == 'true'
     # The same jobs as the real workflow, so the check can't differ from it.
     uses: ./.github/workflows/git-swabbed.yml
     with:

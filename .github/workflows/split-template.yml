@@ -7,11 +7,10 @@
 # to the template repo directly are removed by the next copy. It only ever
 # adds commits; it never force-pushes.
 #
-# Needs a token with Contents: read and write on git-swabbed-template: the
-# Actions secret TEMPLATE_REPO_TOKEN, or else INSTALLER_REPO_TOKEN if that
-# token is also given the template repo. Without either the job warns and
-# does nothing. Actions are turned off in the template repo itself, so its
-# workflows only run in copies.
+# Needs the Actions secret TEMPLATE_REPO_TOKEN: a fine-grained token with
+# access to git-swabbed-template only and Contents: read and write. Without
+# it the job warns and does nothing. Setting up the template repo itself is
+# described under "Publishing the template" in the README.
 name: Split org template
 
 on:
@@ -41,10 +40,10 @@ jobs:
       - name: Check the token is set
         id: token
         env:
-          PAT: ${{ secrets.TEMPLATE_REPO_TOKEN || secrets.INSTALLER_REPO_TOKEN }}
+          PAT: ${{ secrets.TEMPLATE_REPO_TOKEN }}
         run: |
           if [ -z "$PAT" ]; then
-            echo "::warning::Neither TEMPLATE_REPO_TOKEN nor INSTALLER_REPO_TOKEN is set, so the template was not copied to Breakwell92/git-swabbed-template."
+            echo "::warning::TEMPLATE_REPO_TOKEN is not set, so the template was not copied to Breakwell92/git-swabbed-template."
             echo "set=false" >> "$GITHUB_OUTPUT"
           else
             echo "set=true" >> "$GITHUB_OUTPUT"
@@ -56,7 +55,7 @@ jobs:
       - name: Copy the template to git-swabbed-template
         if: steps.token.outputs.set == 'true'
         env:
-          PAT: ${{ secrets.TEMPLATE_REPO_TOKEN || secrets.INSTALLER_REPO_TOKEN }}
+          PAT: ${{ secrets.TEMPLATE_REPO_TOKEN }}
           TEMPLATE_REPO_URL: https://github.com/Breakwell92/git-swabbed-template.git
         run: |
           set -euo pipefail
@@ -83,7 +82,7 @@ jobs:
             git fetch -q --depth=1 origin main
             git reset -q FETCH_HEAD
           elif [ "$rc" -ne 2 ]; then
-            echo "::error::Could not read Breakwell92/git-swabbed-template. Check the token can read and write its contents."
+            echo "::error::Could not read Breakwell92/git-swabbed-template. Check TEMPLATE_REPO_TOKEN can read and write its contents."
             exit 1
           fi
           # The work tree is empty, so files no longer in the template are deleted.

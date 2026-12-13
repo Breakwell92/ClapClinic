@@ -6,7 +6,8 @@
 # organisation: personal accounts have no workflow templates.
 #
 # It needs one secret, SWAB_ORG_TOKEN: a fine-grained personal access
-# token or GitHub App token that can read the repos you want watched. If you
+# token that can read the repos you want watched (a GitHub App token lasts
+# an hour, so it can't be stored as a secret; that isn't supported yet). If you
 # turn on create-pr or the github-issue channel, it also needs write access to
 # contents, pull requests and issues on those repos.
 #

@@ -7,7 +7,8 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUGGESTING = ["README.md", "example-workflow.yml", "example-org-workflow.yml",
-              "installer/gh-git-swabbed"]
+              "installer/gh-git-swabbed", "org-template/README.md",
+              "org-template/.github/workflows/check-setup.yml"]
 REFERENCE = re.compile(r"\b(secrets|vars)\.([A-Za-z_][A-Za-z0-9_]*)")
 # secrets['NAME'] and vars["NAME"]
 BRACKETED = re.compile(r"\b(secrets|vars)\[\s*['\"]([^'\"]+)['\"]\s*\]")
@@ -38,7 +39,7 @@ class SecretNameTest(unittest.TestCase):
                     self.assertTrue(name.startswith("SWAB_"))
 
     def test_names_the_readme_suggests_in_prose_start_with_swab(self):
-        text = read("README.md")
+        text = read("README.md") + read("org-template/README.md")
         names = [m.group(1) or m.group(4) for m in PROSE.finditer(text)]
         self.assertIn("SWAB_SLACK_WEBHOOK_URL", names)  # the pattern still finds them
         for name in names:
