@@ -725,9 +725,9 @@ address, as with any request; the project is set to discard it.
   variable `SWAB_TELEMETRY` to `false` turns it off everywhere at once.
 
 It's also never sent from forks, from runs outside GitHub Actions, by
-`check-setup`, or when the config file has an error (its `telemetry`
-setting may then not apply). Whether the repo is a fork comes from the run's event, or from
-GitHub when the event doesn't say. Sending has a 5-second timeout and is
+`check-setup`, or when a setting has an error (in the config file, its
+`telemetry` setting may then not apply). Whether the repo is a fork comes from the run's event, or from
+GitHub when the event doesn't say; no answer counts as not a fork. Sending has a 5-second timeout and is
 never retried. A failure never changes the run: it's at most a debug line in
 the log.
 

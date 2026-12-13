@@ -372,12 +372,14 @@ class TelemetryTest(UsageTestCase):
                 self.assertEqual(len(self.send()), 1 if sends else 0)
                 gh.assert_called_once_with("repos/me/app", timeout=5)
 
-    def test_a_gh_that_hangs_or_is_missing_sends_nothing(self):
+    def test_a_gh_that_hangs_or_is_missing_is_an_unknown_answer(self):
+        # Like a gh that fails: unknown counts as not a fork.
         for error in (subprocess.TimeoutExpired("gh", 5), FileNotFoundError("gh")):
             with self.subTest(type(error).__name__), \
                     mock.patch.dict(os.environ, {"REPO_FORK": ""}), \
-                    mock.patch.object(self.cc.subprocess, "run", side_effect=error):
-                self.assertEqual(self.send(), [])
+                    mock.patch.object(self.cc.subprocess, "run", side_effect=error) as run:
+                self.assertEqual(len(self.send()), 1)
+                self.assertEqual(run.call_args.kwargs["timeout"], 5)
 
     def test_a_scanned_repo_is_asked_about_not_the_central_one(self):
         cc = load_git_swabbed(self, {**TELEMETRY_ENV, "WATCH_REPOSITORY": "org/web",
@@ -423,7 +425,7 @@ class TelemetryTest(UsageTestCase):
     def test_a_config_file_error_sends_nothing(self):
         self.cc.CONFIG_ERRORS.append(".github/git-swabbed.yml: something is wrong")
         self.assertEqual(self.send(), [])
-        self.assertIn("the config file has an error", self.printed)
+        self.assertIn("a setting has an error", self.printed)
 
     def test_only_release_refs_are_sent_as_the_version(self):
         for ref, sent in (("v1", "v1"), ("v1.2", "v1.2"), ("v1.2.0", "v1.2.0"),
@@ -568,13 +570,13 @@ class ConfigTest(unittest.TestCase):
             with self.subTest(value):
                 cc = self.load(f"telemetry: {value}\n")
                 self.assertTrue(any("telemetry" in e for e in cc.CONFIG_ERRORS), cc.CONFIG_ERRORS)
-                self.assertIn("config file has an error", cc.telemetry_skip_reason())
+                self.assertIn("a setting has an error", cc.telemetry_skip_reason())
 
     def test_a_file_that_cannot_be_read_stops_the_counts(self):
         for text in ("telemetry: [unclosed\n", "- a list\n"):
             with self.subTest(text):
                 cc = self.load(text)
-                self.assertIn("config file has an error", cc.telemetry_skip_reason())
+                self.assertIn("a setting has an error", cc.telemetry_skip_reason())
 
     def test_the_config_file_can_turn_it_off(self):
         cc = self.load({"telemetry": False})

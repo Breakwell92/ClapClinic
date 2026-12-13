@@ -2759,9 +2759,9 @@ def telemetry_skip_reason():
               "usage counts are not sent.")
         return "telemetry is not true or false"
     if CONFIG_ERRORS:
-        # A setting the file got wrong, or a file that could not be read, may
-        # be the telemetry: false that was meant.
-        return "the config file has an error, so its telemetry setting may not apply"
+        # A setting the file or an input got wrong, or a file that could not
+        # be read, may be the telemetry: false that was meant.
+        return "a setting has an error, so the telemetry setting may not apply"
     if env("GITHUB_ACTIONS") != "true":
         return "not running in GitHub Actions"
     if not env("TELEMETRY_URL").startswith("https://"):
@@ -2783,7 +2783,10 @@ def repo_is_fork():
     own = env("GITHUB_REPOSITORY").lower() == REPO.lower()
     if own and env("REPO_FORK").lower() in ("true", "false"):
         return env("REPO_FORK").lower() == "true"
-    ok, answer = gh_api(f"repos/{REPO}", timeout=TELEMETRY_TIMEOUT)
+    try:
+        ok, answer = gh_api(f"repos/{REPO}", timeout=TELEMETRY_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):  # no gh, or no answer in time
+        return False
     return ok and isinstance(answer, dict) and answer.get("fork") is True
 
 
