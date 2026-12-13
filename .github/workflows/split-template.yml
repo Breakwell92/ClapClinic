@@ -1,0 +1,99 @@
+# Publishes the organisation-wide template, Breakwell92/git-swabbed-template,
+# which people copy with "Use this template". Its files are built by
+# org-template/build.sh: org-template/, plus example-org-workflow.yml as its
+# workflow, so the template can't drift from the example. Edit them here
+# only: each push to main that touches them makes the template repo's files
+# match, in one commit that repeats the source commit's message. Files added
+# to the template repo directly are removed by the next copy. It only ever
+# adds commits; it never force-pushes.
+#
+# Needs the Actions secret TEMPLATE_REPO_TOKEN: a fine-grained token with
+# access to git-swabbed-template only and Contents: read and write. Without
+# it the job warns and does nothing. Setting up the template repo itself is
+# described under "Publishing the template" in the README.
+name: Split org template
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "org-template/**"
+      - "example-org-workflow.yml"
+      - ".github/workflows/split-template.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: split-template
+  cancel-in-progress: false
+
+jobs:
+  split:
+    name: Copy the template to git-swabbed-template
+    # Only main is published, also when run by hand from another branch.
+    if: github.repository == 'Breakwell92/GitSwabbed' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check the token is set
+        id: token
+        env:
+          PAT: ${{ secrets.TEMPLATE_REPO_TOKEN }}
+        run: |
+          if [ -z "$PAT" ]; then
+            echo "::warning::TEMPLATE_REPO_TOKEN is not set, so the template was not copied to Breakwell92/git-swabbed-template."
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.token.outputs.set == 'true'
+        with:
+          persist-credentials: false
+      - name: Copy the template to git-swabbed-template
+        if: steps.token.outputs.set == 'true'
+        env:
+          PAT: ${{ secrets.TEMPLATE_REPO_TOKEN }}
+          TEMPLATE_REPO_URL: https://github.com/Breakwell92/git-swabbed-template.git
+        run: |
+          set -euo pipefail
+          src="$GITHUB_WORKSPACE"
+          work="$RUNNER_TEMP/git-swabbed-template"
+          rm -rf "$work"
+          git init -q -b main "$work"
+          cd "$work"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # git asks this helper for the token, which stays in the environment:
+          # it is never written to disk, put in a URL or printed. The empty
+          # entry first drops any helper configured outside this repo.
+          git config credential.helper ""
+          # shellcheck disable=SC2016 # $PAT is expanded when git runs the helper
+          git config --add credential.helper '!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$PAT"; }; f'
+          git remote add origin "$TEMPLATE_REPO_URL"
+          # Start from the template repo's main, or from nothing if it is empty.
+          set +e
+          git ls-remote --exit-code --heads origin main > /dev/null
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            git fetch -q --depth=1 origin main
+            git reset -q FETCH_HEAD
+          elif [ "$rc" -ne 2 ]; then
+            echo "::error::Could not read Breakwell92/git-swabbed-template. Check TEMPLATE_REPO_TOKEN can read and write its contents."
+            exit 1
+          fi
+          # The work tree is empty, so files no longer in the template are deleted.
+          bash "$src/org-template/build.sh" .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "git-swabbed-template already matches org-template/."
+            exit 0
+          fi
+          { git -C "$src" log -1 --format=%B "$GITHUB_SHA"
+            echo "Copied from Breakwell92/GitSwabbed@$GITHUB_SHA"
+          } | git commit -q -F -
+          git push -q origin HEAD:main
+          echo "Pushed $(git rev-parse --short HEAD) to Breakwell92/git-swabbed-template."

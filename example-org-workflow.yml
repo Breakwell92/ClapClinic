@@ -6,7 +6,8 @@
 # organisation: personal accounts have no workflow templates.
 #
 # It needs one secret, SWAB_ORG_TOKEN: a fine-grained personal access
-# token or GitHub App token that can read the repos you want watched. If you
+# token that can read the repos you want watched (a GitHub App token lasts
+# an hour, so it can't be stored as a secret; that isn't supported yet). If you
 # turn on create-pr or the github-issue channel, it also needs write access to
 # contents, pull requests and issues on those repos.
 #
@@ -28,6 +29,13 @@ on:
         description: "Check the setup instead of scanning: true checks every secret and setting is present, live also tests each credential. Nothing is sent."
         type: choice
         options: ["false", "true", "live"]
+        default: "false"
+  # Lets another workflow in the repo run the setup check through this one,
+  # as the template repo's check-setup.yml does.
+  workflow_call:
+    inputs:
+      check-setup:
+        type: string
         default: "false"
 
 permissions:

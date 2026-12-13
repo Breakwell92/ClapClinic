@@ -1,0 +1,24 @@
+# Settings for the organisation-wide workflow in this repo.
+#
+# Only the organisation section is read from this file: it says which repos
+# are scanned. Everything else is set in two places:
+# - for every repo at once: the with: block in .github/workflows/git-swabbed.yml
+#   (channels, AI, fix pull requests and so on);
+# - for one repo: that repo's own .github/git-swabbed.yml, if it has one
+#   (every setting: https://github.com/Breakwell92/GitSwabbed/blob/v1/example-config.yml).
+# Where both set the same thing, the workflow's with: block wins.
+
+organisation:
+  # Private repos are always chosen by the token: every private repo it can
+  # reach is scanned, so choose them when making the token.
+  #
+  # Public repos are left out unless listed here, because a fine-grained
+  # token can read every public repo, not just the ones it was given:
+  #   none (the default), all, or a list of repos.
+  public-repos: none
+  # public-repos: all
+  # public-repos: [your-org/website, your-org/sdk]   # a bare name means your-org/name
+
+  # When a listed public repo can't be found: warn and carry on (the
+  # default), or fail the run.
+  # missing-repos: fail

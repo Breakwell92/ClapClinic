@@ -75,6 +75,8 @@ With no AI configured it still works and sends the plain list.
 | `installer/gh-git-swabbed` | GitHub CLI extension that sets the action up in a repo. |
 | `installer/README.md` | The extension repo's README. |
 | `.github/workflows/split-installer.yml` | Copies `installer/` to `Breakwell92/gh-git-swabbed`. |
+| `org-template/` | The organisation-wide template repo's README, settings and setup check; `build.sh` adds `example-org-workflow.yml` as its workflow. |
+| `.github/workflows/split-template.yml` | Publishes the built `org-template/` to `Breakwell92/git-swabbed-template`. |
 
 ## Publishing the action
 
@@ -84,6 +86,20 @@ installer already do. To run your own copy, put `action.yml` and
 `git_swabbed.py` at the root of your own repo, tag a release `v1`, and use
 `<owner>/<repo>@v1` instead. For a private repo, allow access from other
 repos in its Actions settings.
+
+**The organisation-wide template**, `Breakwell92/git-swabbed-template`, is
+published by `split-template.yml` from `org-template/` on each push to
+`main`. Setting it up once:
+
+1. Create the repo as public and empty, and tick **Template repository** in
+   its settings.
+2. Turn Actions off in it (Settings > Actions > General > Disable actions),
+   so its daily schedule and setup check don't run there. Copies don't
+   inherit this.
+3. Make a fine-grained token with access to that repo only and Contents
+   read and write, and add it to this repo's Actions secrets as
+   `TEMPLATE_REPO_TOKEN` (GitSwabbed's own, like `INSTALLER_REPO_TOKEN`).
+4. Run **Split org template** by hand from this repo's Actions tab.
 
 ## Installing in a repo
 
@@ -183,9 +199,17 @@ each one.
 
 ### Across a whole organisation
 
-Use `example-org-workflow.yml` in one central repo; the other repos need no
-changes. It also works on a personal account, where it watches that
-account's repos. Within an organisation you can also offer the workflow as a
+The quickest way is the template repo,
+[Breakwell92/git-swabbed-template](https://github.com/Breakwell92/git-swabbed-template):
+click "Use this template", make the copy private, add a token and the
+channel secrets, and run its setup check. Its README walks through each step,
+with a link that fills in the token form. It is built from `org-template/`
+here, with `example-org-workflow.yml` as its workflow, and published by the
+`split-template.yml` workflow on each push to `main`.
+
+To set it up by hand instead, use `example-org-workflow.yml` in one central
+repo; the other repos need no changes. It also works on a personal account,
+where it watches that account's repos. Within an organisation you can also offer the workflow as a
 template: put it in the organisation's `.github` repo under
 `workflow-templates`, and it appears under "New workflow" in every repo.
 Workflow templates need an organisation; personal accounts do not have them.
@@ -196,8 +220,9 @@ Workflow templates need an organisation; personal accounts do not have them.
   reach is scanned (internal repos too, on GitHub Enterprise). To change
   which, change the token's repository access. With a fine-grained personal
   access token, that's the repos you picked when making it. A classic token
-  reaches every private repo its user can, so prefer a fine-grained token or
-  a GitHub App, which reaches the repos it is installed on.
+  reaches every private repo its user can, so prefer a fine-grained token.
+  GitHub App tokens aren't supported yet: one lasts an hour, so it can't be
+  stored as a secret.
 - **Public repos are off unless you choose them.** A fine-grained token can
   read every public repo, not just the ones it was given, so they are
   opt-in. Set them in the central repo's `.github/git-swabbed.yml`:
