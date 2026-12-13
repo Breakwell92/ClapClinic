@@ -50,6 +50,8 @@ class RunTest(unittest.TestCase):
         linear = linear or FakeLinear()
 
         def post(url, payload, headers=None):
+            if url == "https://other.invalid/x":
+                raise RuntimeError("HTTP 500")
             if url == WEBHOOK:
                 self.order.append("webhook")
                 self.webhook = json.loads(json.dumps(payload))
@@ -106,8 +108,24 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.webhook["tickets"], [])
 
     def test_the_summary_is_written_even_when_a_channel_fails(self):
-        self.run_main("webhook", jira=None, WEBHOOK_URL="https://other.invalid/x")
+        self.assertEqual(self.run_main("webhook", WEBHOOK_URL="https://other.invalid/x"), 1)
         self.assertTrue(self.summary.startswith("## GitSwabbed"))
+
+    def test_the_summary_is_written_when_the_job_is_cancelled_while_sending(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_main("linear,webhook", linear=mock.Mock(side_effect=KeyboardInterrupt))
+        with open(os.path.join(self.state, "summary.md")) as f:
+            self.assertTrue(f.read().startswith("## GitSwabbed"))
+
+    def test_a_github_issue_link_reaches_the_others_and_auto_puts_tickets_first(self):
+        def run(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{GITHUB_ISSUE}\n", stderr="")
+        with mock.patch.object(subprocess, "run", side_effect=run):
+            self.assertEqual(self.run_main("webhook,github-issue", GH_TOKEN="t"), 0)
+        self.assertTrue(self.webhook["text"].startswith(f"GitHub issue: #7 {GITHUB_ISSUE}\n\n"))
+        self.setUp()
+        self.assertEqual(self.run_main("auto", SLACK_WEBHOOK_URL=""), 0)
+        self.assertEqual(self.order, ["jira", "linear", "webhook"])
 
 
 class ChannelTest(GitSwabbedTestCase):
@@ -161,7 +179,7 @@ class ChannelTest(GitSwabbedTestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             ticket = self.cc.notify_github_issue("T", "b", self.ctx())
         self.assertEqual(ticket, {"channel": "github-issue", "key": "#7", "url": GITHUB_ISSUE})
-        self.assertEqual(self.cc.ticket_lines([ticket]), f"GitHub issue ticket: #7 {GITHUB_ISSUE}")
+        self.assertEqual(self.cc.ticket_lines([ticket]), f"GitHub issue: #7 {GITHUB_ISSUE}")
 
     def test_github_issue_output_that_is_not_an_issue_url_adds_no_link(self):
         def run(cmd, **kwargs):

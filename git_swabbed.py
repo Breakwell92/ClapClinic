@@ -1727,12 +1727,12 @@ EXPLICIT_ONLY = {"github-issue"}
 # Channels that open a ticket. They send first, so the others can link to
 # what they opened; each returns {"channel", "key", "url"}, or None.
 TICKET_CHANNELS = ("jira", "linear", "github-issue")
-TICKET_NAMES = {"jira": "Jira", "linear": "Linear", "github-issue": "GitHub issue"}
+TICKET_NAMES = {"jira": "Jira ticket", "linear": "Linear ticket", "github-issue": "GitHub issue"}
 
 
 def ticket_lines(tickets):
     """One line per ticket this run opened, such as "Jira ticket: SEC-12 <url>"."""
-    return "\n".join(f"{TICKET_NAMES.get(t['channel'], t['channel'])} ticket: {t['key']} {t['url']}"
+    return "\n".join(f"{TICKET_NAMES.get(t['channel'], t['channel'])}: {t['key']} {t['url']}"
                      for t in tickets)
 
 
@@ -2564,24 +2564,27 @@ def main():
     sent, failed = 0, len(config_errors)
     # Ticket channels first, so the rest can link to what they opened.
     ordered = sorted(channels, key=lambda name: name not in TICKET_CHANNELS)
-    for name in ordered:
-        try:
-            print(f"Notifying {name}...")
-            if name in TICKET_CHANNELS:
-                ticket = CHANNELS[name][1](title, body, ctx)
-                if ticket:
-                    ctx["tickets"].append(ticket)
-            else:
-                CHANNELS[name][1](title, with_tickets(body, ctx["tickets"]), ctx)
-            sent += 1
-        except Exception as e:
-            failed += 1
-            print(f"::error::{name} notification failed: {e}")
+    try:
+        for name in ordered:
+            try:
+                print(f"Notifying {name}...")
+                if name in TICKET_CHANNELS:
+                    ticket = CHANNELS[name][1](title, body, ctx)
+                    if ticket:
+                        ctx["tickets"].append(ticket)
+                else:
+                    CHANNELS[name][1](title, with_tickets(body, ctx["tickets"]), ctx)
+                sent += 1
+            except Exception as e:
+                failed += 1
+                print(f"::error::{name} notification failed: {e}")
 
-    # Written after sending, so it can link to the tickets opened.
-    if env("GITHUB_STEP_SUMMARY"):
-        with open(env("GITHUB_STEP_SUMMARY"), "a") as f:
-            f.write(f"## {title}\n\n{with_tickets(body, ctx['tickets'])}\n")
+    finally:
+        # Written after sending, so it can link to the tickets opened; in a
+        # finally, so a cancelled job still gets the full list.
+        if env("GITHUB_STEP_SUMMARY"):
+            with open(env("GITHUB_STEP_SUMMARY"), "a") as f:
+                f.write(f"## {title}\n\n{with_tickets(body, ctx['tickets'])}\n")
 
     if not channels and not config_errors:
         print("::warning::Advisories found but no notification channel is configured.")

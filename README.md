@@ -440,7 +440,7 @@ changed.
   automations or agents that act on assignment, labels or state.
 - **Slack**: `slack-mention` to ping a person or bot. Slack gets a short
   overview rather than the full list: counts by severity, the fix pull
-  request, then the AI triage or one line per affected package (most urgent
+  request, any ticket links, then the AI triage or one line per affected package (most urgent
   first, up to 10), and a link to the run for the details. With
   `agent-prompt`, the prompt is added whole if it fits; if not, Slack gets a
   pointer to the run summary, which always has it.
@@ -478,7 +478,8 @@ those channels send first, and the others link to what they opened: Slack's
 message, the email and the run summary get a line such as `Linear ticket:
 GIT-1 https://linear.app/...` near the top, the webhook gets a `tickets`
 list (`channel`, `key` and `url` for each), and a Slack Workflow Builder
-trigger gets `ticket_url`. If a ticket channel fails, the others still send,
+trigger gets `ticket_url`. (With a very low `slack-max-length`, a long
+title can leave no room for the ticket line in Slack.) If a ticket channel fails, the others still send,
 without its link. Google Sheets doesn't get one, so existing sheets keep
 their columns. The ticket channels don't link to each other.
 
