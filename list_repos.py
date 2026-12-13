@@ -231,6 +231,8 @@ def main():
     owner = env("OWNER")
     if not owner:
         raise ListError("OWNER is empty: set the owner input to an organisation or username")
+    if not env("GH_TOKEN"):
+        raise ListError("The token is empty: add the secret SWAB_ORG_TOKEN and pass it as token")
     path = env("CONFIG_FILE", ".github/git-swabbed.yml")
     section = read_config(path)
     if env("PUBLIC_REPOS"):

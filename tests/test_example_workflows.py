@@ -60,3 +60,19 @@ class OrgWorkflowTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SetupCheckTest(unittest.TestCase):
+    def test_both_examples_offer_the_setup_check_when_run_by_hand(self):
+        import sys
+        sys.path.insert(0, os.path.join(ROOT, "vendor"))
+        import yaml
+        for name in ("example-workflow.yml", "example-org-workflow.yml"):
+            with self.subTest(name=name):
+                with open(os.path.join(ROOT, name)) as f:
+                    text = f.read()
+                dispatch = yaml.safe_load(text)[True]["workflow_dispatch"]
+                self.assertEqual(dispatch["inputs"]["check-setup"]["options"], ["false", "true", "live"])
+                self.assertEqual(dispatch["inputs"]["check-setup"]["default"], "false")
+                # On a schedule inputs is empty, so the || keeps it a real scan.
+                self.assertIn("check-setup: ${{ inputs.check-setup || 'false' }}", text)

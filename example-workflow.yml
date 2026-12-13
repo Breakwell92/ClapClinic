@@ -7,6 +7,12 @@ on:
   schedule:
     - cron: "17 6 * * *" # every day at 06:17 UTC
   workflow_dispatch: # lets you run it by hand from the Actions tab
+    inputs:
+      check-setup:
+        description: "Check the setup instead of scanning: true checks every secret and setting is present, live also tests each credential. Nothing is sent."
+        type: choice
+        options: ["false", "true", "live"]
+        default: "false"
 
 permissions:
   contents: read
@@ -33,6 +39,9 @@ jobs:
 
       - uses: Breakwell92/GitSwabbed@v1
         with:
+          # Run by hand with check-setup true (or live) to check the setup
+          # first: gh workflow run git-swabbed.yml -f check-setup=true
+          check-setup: ${{ inputs.check-setup || 'false' }}
           # Non-sensitive settings can instead live in .github/git-swabbed.yml
           # in the repo (see example-config.yml). Anything set here wins.
           # Days back to look for new advisories (default 7):

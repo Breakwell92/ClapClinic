@@ -141,20 +141,23 @@ n=$(grep -c . {tmp}/gh-calls)
 
     def test_the_step_comes_first_and_uses_the_input_token(self):
         step = action_step("Find the repository's ID")
-        self.assertIn("    - name: Find the repository's ID\n      id: repo\n", step)
+        self.assertIn("    - name: Find the repository's ID\n      id: repo\n"
+                      "      if: steps.mode.outputs.check == ''\n", step)
         self.assertIn("GH_TOKEN: ${{ inputs.github-token }}\n", step)
         self.assertIn("GH_ENTERPRISE_TOKEN: ${{ inputs.github-token }}\n", step)
         self.assertIn("THIS_REPO_ID: ${{ github.repository_id }}\n", step)
         with open(os.path.join(ROOT, "action.yml")) as f:
             text = f.read()
         steps = text.split("\n  steps:\n", 1)[1]
-        self.assertEqual(steps.split("    - name: ")[1].split("\n")[0], "Find the repository's ID")
+        # Only the check-setup step, which runs nothing else, comes before it.
+        names = [s.split("\n")[0] for s in steps.split("    - name: ")[1:3]]
+        self.assertEqual(names, ["Check the check-setup input", "Find the repository's ID"])
 
 
 class NameKeyMigrationTest(unittest.TestCase):
     def test_the_name_keyed_list_is_restored_only_when_there_is_none(self):
         step = action_step("Restore the list saved under the repository's name")
-        self.assertIn("if: hashFiles('.git-swabbed/**') == ''\n", step)
+        self.assertIn("if: steps.mode.outputs.check == '' && hashFiles('.git-swabbed/**') == ''\n", step)
         self.assertRegex(step, r"uses: actions/cache/restore@[0-9a-f]{40} # v")
         # Same path as the main cache, so the main step saves it under the ID.
         self.assertIn("path: .git-swabbed\n", step)

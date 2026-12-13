@@ -22,7 +22,13 @@ name: GitSwabbed (all repos)
 on:
   schedule:
     - cron: "17 6 * * *" # every day at 06:17 UTC
-  workflow_dispatch:
+  workflow_dispatch: # lets you run it by hand from the Actions tab
+    inputs:
+      check-setup:
+        description: "Check the setup instead of scanning: true checks every secret and setting is present, live also tests each credential. Nothing is sent."
+        type: choice
+        options: ["false", "true", "live"]
+        default: "false"
 
 permissions:
   contents: read
@@ -77,6 +83,9 @@ jobs:
         with:
           repository: ${{ matrix.repo }}
           github-token: ${{ secrets.SWAB_ORG_TOKEN }}
+          # Run by hand with check-setup true (or live) to check the setup
+          # for every repo first; live also checks the token can reach each.
+          check-setup: ${{ inputs.check-setup || 'false' }}
 
           # Everything else is set once here and applies to every repo.
           # See example-workflow.yml for the full list of options, except

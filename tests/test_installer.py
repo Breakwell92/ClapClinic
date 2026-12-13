@@ -15,6 +15,8 @@ sys.path.insert(0, os.path.join(ROOT, "vendor"))
 import yaml  # noqa: E402  (the copy bundled with the action)
 INSTALLER = os.path.join(ROOT, "installer", "gh-git-swabbed")
 RUNNER = os.path.join(ROOT, "tests", "run_installer.sh")
+# The with: block when no other input is chosen: only the setup check switch.
+ONLY_CHECK_SETUP = "        with:\n          check-setup: ${{ inputs.check-setup || 'false' }}\n"
 BASH = shutil.which("bash")
 
 # The installer's questions, in order, for jira + email + anthropic.
@@ -89,6 +91,14 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("permissions:\n  contents: read\n", workflow)
         self.assertEqual(self.gh_calls, [])
 
+    def test_the_workflow_offers_the_setup_check(self):
+        workflow, _ = self.run_installer(["slack", "none", "n", "n", "n", "n"])
+        dispatch = yaml.safe_load(workflow)[True]["workflow_dispatch"]
+        self.assertEqual(dispatch["inputs"]["check-setup"]["options"], ["false", "true", "live"])
+        self.assertEqual(self.with_values(workflow)["check-setup"],
+                         "${{ inputs.check-setup || 'false' }}")
+        self.assertIn("gh workflow run git-swabbed.yml -f check-setup=true", self.result.stdout)
+
     def test_defaults_only(self):
         # Enter for every question but the last (setting secrets, default
         # yes, would call gh): slack is the default channel.
@@ -121,7 +131,7 @@ class InstallerTest(unittest.TestCase):
         # no inputs, settings or secrets. bash 3.2 aborted on that.
         workflow, config = self.run_installer([",", "none", "n", "n", "n"])
         self.assertEqual(config, {"scanning.lookback-days": 7})
-        self.assertNotIn("        with:\n          ", workflow.split("uses: ", 2)[-1])
+        self.assertEqual(workflow.split("uses: ", 2)[-1].split("\n", 1)[1], ONLY_CHECK_SETUP)
 
     def test_control_characters_are_dropped_from_both_files(self):
         # An arrow key pressed while typing adds ESC [ D.
@@ -201,7 +211,7 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(config["notify"], ["github-issue"])
         self.assertIn("  issues: write\n", workflow)
         # No inputs, so no with: block under the action step.
-        self.assertNotIn("        with:\n          ", workflow.split("uses: ", 2)[-1])
+        self.assertEqual(workflow.split("uses: ", 2)[-1].split("\n", 1)[1], ONLY_CHECK_SETUP)
 
 
 REPO_VIEW_CALL = "[repo][view][--json][nameWithOwner][-q][.nameWithOwner]"

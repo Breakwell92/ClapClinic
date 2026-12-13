@@ -66,6 +66,7 @@ With no AI configured it still works and sends the plain list.
 | --- | --- |
 | `action.yml` | The action: every setting, with a description. |
 | `git_swabbed.py` | The logic. Python standard library only, apart from `vendor/`. |
+| `setup_check.py` | The setup check (`check-setup: true` or `live`). |
 | `example-workflow.yml` | Add to a repo to have it watched. |
 | `example-org-workflow.yml` | One workflow that watches every repo in an organisation. |
 | `list-repos/action.yml`, `list_repos.py` | Lists the repos the organisation-wide workflow scans. |
@@ -95,7 +96,9 @@ There are two ways to add GitSwabbed to a repo you want watched.
 2. Optionally copy `example-config.yml` to `.github/git-swabbed.yml` and
    edit it: uncomment what you want. Without it, the defaults apply.
 3. Add a `SWAB_SLACK_WEBHOOK_URL` secret (or the details for another channel).
-4. Run the workflow by hand from the Actions tab to check it works.
+4. Check the setup: run the workflow by hand from the Actions tab with
+   check-setup set to `true` (see [Checking the setup](#checking-the-setup)),
+   then run it for real.
 
 Every secret and variable the examples and the installer use starts with
 `SWAB_` (`SWAB_SLACK_WEBHOOK_URL`, `SWAB_JIRA_API_TOKEN` and so on), so it
@@ -131,7 +134,8 @@ requests, then:
   the upstream repo. Workflows in that repo can then approve pull requests
   too. Nothing else changes: the repo's
   default token permissions are left as they are;
-- tells you to commit, push and run the workflow once.
+- tells you to commit, push and check the setup with
+  `gh workflow run git-swabbed.yml -f check-setup=true`.
 
 It will not overwrite an existing setup unless run with `--force`.
 
@@ -142,6 +146,40 @@ an executable of that name at its root, so the installer is published from
 every push to `main` that changes it, and `gh extension upgrade git-swabbed`
 picks the change up. It sets up `Breakwell92/GitSwabbed@v1`; set
 `GIT_SWABBED_ACTION` when running it to use another copy.
+
+### Checking the setup
+
+Set the `check-setup` input to `true` to check a setup instead of running a
+scan. The example workflows and the installer's workflow offer it as a
+choice when run by hand from the Actions tab, or:
+
+```
+gh workflow run git-swabbed.yml -f check-setup=true
+```
+
+It reads the settings exactly as a real run does and lists, in the job
+summary, each one the chosen setup needs. Each is marked present, missing or
+not needed, and each missing one says what to add and where, for example
+"Add the secret SWAB_JIRA_API_TOKEN and pass it as jira-api-token". Config
+file errors are listed too. With `notify: auto`, a channel with only some of
+its settings is flagged, since a real run would skip it without a word. The
+job fails if anything needed is missing.
+
+`live` also tests each credential, with calls that only read:
+
+| What | How |
+|---|---|
+| Jira | signs in (`/myself`) and finds the project |
+| Email | connects and logs in, then quits with nothing sent |
+| Google Sheets | reads the sheet's title |
+| AI | asks the provider about the model (a Claude subscription token can't be tested this way) |
+| GitHub token | reads the repo, then for each write the setup needs (issues, fix pull requests, the Security tab) sends an empty request, which GitHub refuses as incomplete when the token may write and as forbidden when it may not, so nothing is created. It also reads whether Actions may open pull requests, where it can. |
+| Slack, webhook | URL format only: they have no test call, and nothing is sent |
+
+Either way nothing is scanned, sent, opened or saved, and secrets are only
+reported as present or missing. In the organisation-wide workflow, each
+repo's job checks its own repo, so `live` also confirms the token reaches
+each one.
 
 ### Across a whole organisation
 

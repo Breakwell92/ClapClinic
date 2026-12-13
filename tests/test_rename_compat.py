@@ -92,7 +92,7 @@ class OldCacheMigrationTest(unittest.TestCase):
         self.assertIn("key: ${{ steps.repo.outputs.key }}${{ github.run_id }}\n", new)
         self.assertIn("restore-keys: ${{ steps.repo.outputs.key }}\n", new)
         for step in (by_name, old, move):
-            self.assertIn("if: hashFiles('.git-swabbed/**') == ''\n", step)
+            self.assertIn("if: steps.mode.outputs.check == '' && hashFiles('.git-swabbed/**') == ''\n", step)
         # restore only: saving is left to the first step, under the new name
         self.assertRegex(old, r"uses: actions/cache/restore@[0-9a-f]{40} # v")
         self.assertIn("path: .clap-clinic\n", old)

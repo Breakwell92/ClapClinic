@@ -255,6 +255,7 @@ class RunTest(unittest.TestCase):
         self.output = os.path.join(self.folder, "output")
         self.summary = os.path.join(self.folder, "summary")
         self.env = {"PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""), "OWNER": "acme",
+                    "GH_TOKEN": "a-token",
                     "FAKE_GH_DATA": self.data, "GITHUB_OUTPUT": self.output,
                     "GITHUB_STEP_SUMMARY": self.summary,
                     "CONFIG_FILE": os.path.join(self.folder, "git-swabbed.yml")}
@@ -352,6 +353,12 @@ class RunTest(unittest.TestCase):
         result, listed = self.run_list({"organisation": {"public-repos": "every one"}})
         self.assertEqual(result.returncode, 1)
         self.assertIn("'organisation.public-repos': 'every one' is not a repo name", result.stdout)
+        self.assertIsNone(listed)
+
+    def test_no_token_fails_naming_the_secret(self):
+        result, listed = self.run_list(GH_TOKEN="")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("::error::The token is empty: add the secret SWAB_ORG_TOKEN", result.stdout)
         self.assertIsNone(listed)
 
     def test_no_owner_fails(self):
