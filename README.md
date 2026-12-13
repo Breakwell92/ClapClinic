@@ -49,9 +49,10 @@ to get tested regularly, know your status, and deal with anything early.
 No AI is needed. With none, you still get the full results, as a plain list.
 
 > [!NOTE]
-> **Early release.** GitSwabbed runs in real workflows and has been
-> benchmarked on popular public projects, but it's young. Try it in a scratch
-> repo before relying on it.
+> **Early release.** GitSwabbed has run in sandbox repos and been
+> benchmarked on popular public projects, but not every channel has been
+> tried against its real service yet. Try it in a scratch repo before relying
+> on it.
 
 > [!IMPORTANT]
 > **Sends anonymous usage counts by default.** Each run sends one count: a hash
@@ -71,7 +72,7 @@ No AI is needed. With none, you still get the full results, as a plain list.
 | **Most serious first** | Known exploitation and EPSS scores put the real risk at the top of the list. |
 | **Treatment, not just a diagnosis** | Optional fix pull requests, and an optional AI that fixes what a plain update can't. |
 | **Results where you'll see them** | Slack, Jira, Linear, email, GitHub issues, webhooks, Google Sheets or the Security tab. No new dashboard to forget about. |
-| **Discreet** | Runs inside your own GitHub Actions. Your code and results go only where you send them. |
+| **Discreet** | Runs inside your own GitHub Actions, and results go only to the channels you set up. [What else leaves the runner](#side-effects-and-small-print). |
 | **Your own repo's packages aren't on trial** | A package your lockfile installs from a local path is never matched against registry advisories, so a squatter using its name can't get your own code flagged. |
 
 ## What's in the kit
@@ -94,7 +95,7 @@ want.
 | Sees the lines of your code that use each affected package (`ai-code-context`) | — | ✅ npm and Composer | ✅ npm and Composer |
 | Reads the repo itself to confirm whether you're exposed | — | — | ✅ |
 | AI fix for what a lockfile update can't solve: version constraints and broken code (`ai-fix`) | — | — | ✅ |
-| Tokens and cost shown on every notification | — | ✅ cost for Anthropic; tokens only for others | ✅ |
+| Tokens and cost shown on every notification | — | ✅ cost for Anthropic's own API; tokens only for others | ✅ |
 | Credential tested by the live setup check | — | ✅ except services with no model list | API key only |
 | What it costs you | Nothing | Your provider's per-token price | Your subscription, or API usage |
 
@@ -187,7 +188,7 @@ flowchart LR
     D --> E[AI triage<br>optional]
     E --> F[Fix pull request<br>optional]
     F --> G[Notify your channels]
-    D -.-> H[Security tab<br>optional]
+    B -.-> H[Security tab<br>optional]
 ```
 
 ### Which advisories are reported
@@ -251,8 +252,9 @@ flowchart LR
 - The triage, the AI fix and the agent prompt cover the 30 most urgent findings at most.
 - The triage aims for about 200 words, never more than 300. It covers at most 5
   packages, plus any malware, most urgent first, and names any it left out.
-- If the provider says its reply stopped early, the triage is marked as cut
-  short. That covers the length limit, a content filter and a refusal.
+- If the provider says its reply stopped early, the triage is marked: "cut
+  short" for the length limit, "incomplete" for a content filter or a
+  refusal.
 - An empty reply falls back to the plain list.
 
 **`agent-prompt: true`** adds a ready-made investigation prompt to each
@@ -285,7 +287,8 @@ like `AI: 5.7k tokens, about $0.02 (claude-sonnet-5-5)`, summing triage and
 any AI fix. A message cut to fit a channel keeps the line. Elsewhere:
 - the webhook gets an `ai_usage` field;
 - the Google Sheets log gets "AI tokens for this run" and "AI cost for this
-  run (USD)" columns;
+  run (USD)" columns. They hold the run's totals, repeated on each of its
+  rows, so sum one row per run;
 - a fix pull request names what its AI fix used.
 
 On a public repo, a GitHub issue shows the model, tokens and cost to anyone.
@@ -323,7 +326,7 @@ must always be named).
 
 | Channel | What arrives | Hand-off hooks for your own automation |
 | --- | --- | --- |
-| **Slack** | A short overview: counts by severity, the fix PR, ticket links, then the AI triage or one line per affected package (up to 10), and a link to the run | `slack-mention` pings a person or a bot |
+| **Slack** | A short overview: counts by severity, the fix PR, ticket links, then the AI triage or one line per affected package (up to 10), a link to the run, and the agent prompt (or a pointer to the run summary if it doesn't fit) | `slack-mention` pings a person or a bot |
 | **Jira** | One issue per run: counts, the fix PR, the AI triage, the 5 most urgent advisories, a link to the rest, the agent prompt | `jira-assignee-account-id` (a person or an AI agent account), `jira-labels` |
 | **Linear** | One issue per run, like Jira | `linear-assignee`, `linear-labels`, `linear-state`, `linear-priority` |
 | **GitHub issue** | One issue per run, like Jira | `issue-assignees`, `issue-labels`, `issue-mention` |
@@ -494,10 +497,11 @@ it in the organisation's `.github` repo under `workflow-templates`.
     archived one is skipped.
   - `none` and `all` go on their own, not in a list.
 - **Archived repos and forks are skipped**, unless listed in `public-repos`.
-- **Issues and fix pull requests need write access.** The list step warns
-  about repos where the token's account can only read. Give a fine-grained
-  token Issues and Pull requests write access, plus Contents write for fix
-  pull requests.
+- **Issues and fix pull requests need write access.** When `github-issue` or
+  `create-pr` is on, the list step warns about repos where the token's
+  account can only read. It can't see what a fine-grained token was granted,
+  so no warning doesn't mean the token can write: give it Issues and Pull
+  requests write access, plus Contents write for fix pull requests.
 
 The list job's summary shows what it found and skipped, and why. One run
 scans at most 256 repos, GitHub's limit for a matrix. An owner with 4000 or
@@ -553,15 +557,17 @@ jira:
 
 [`example-config.yml`](example-config.yml) shows every setting.
 
-**The file refuses what could redirect a credential.** That covers:
-- credentials, and the addresses they're sent to;
-- `email.smtp-tls`;
-- the settings the action needs before it reads the file: `scan-path`,
-  `osv-scanner-version`, `repository` and `config-file`.
+**Some settings are inputs only,** so nobody who can edit the file can
+redirect or weaken a credential:
+- credentials, and the addresses they're sent to (including `telemetry-url`
+  and `telemetry-key`);
+- `email.smtp-tls`, which decides whether the SMTP password is encrypted;
+- `check-setup`, and the settings the action needs before it reads the file:
+  `scan-path`, `osv-scanner-version`, `repository` and `config-file`.
 
-Those are inputs only. A refused, unknown, misplaced or repeated setting, or
-a file that isn't valid YAML, fails the job with an error naming it (for
-example `slack.mentoin`).
+A refused, unknown, misplaced or repeated setting, or a file that isn't valid
+YAML, fails the job with an error naming it (for example `slack.mentoin`).
+A failed job doesn't save the cache, so alerts then repeat.
 
 In the tables, a ✗ under **Config file** means input only.
 
@@ -640,7 +646,7 @@ In the tables, a ✗ under **Config file** means input only.
 | `linear-api-key` | ✗ | | Personal API key or OAuth token, from a secret. |
 | `linear-team` | `team` | | Team key (`SEC`) or ID. Required. |
 | `linear-project` | `project` | | Project name or ID. |
-| `linear-labels` | `labels` | | Label names from the team or workspace. One that isn't found is warned about and left off. |
+| `linear-labels` | `labels` | | Label names from the team or the workspace (not a parent team's). One that isn't found, a label group, or a second label from one group is warned about and left off. |
 | `linear-assignee` | `assignee` | | User email or ID. |
 | `linear-state` | `state` | the team's default | Workflow state name, such as `Triage` or `Todo`. |
 | `linear-priority` | `priority` | `auto` | `auto` (malware and critical Urgent, high High, moderate Medium, low or unknown Low), `none`, or `0` to `4`. |
@@ -708,9 +714,9 @@ change how GitSwabbed behaves:
 
 ## Usage counts
 
-*Confidentiality, mostly.* What happens in the clinic stays in the clinic, apart from one anonymous count. GitSwabbed sends its
-author one anonymous count per run, so they can see how many repos use it,
-how many advisories it flags, and what the AI costs. It's on by default, and
+Patient confidentiality applies. GitSwabbed sends its author one anonymous
+count per run, so they can see how many repos use it, how many advisories it
+flags, and what the AI costs. It's on by default, and
 here's every field.
 
 **Where it goes:** one event to [PostHog](https://posthog.com) (EU cloud),
@@ -760,7 +766,11 @@ updating this list.
 - **`ai`** has one entry each for triage and fix, with the figures from
   [What the AI costs](#what-the-ai-costs).
   - `provider` is `custom` for an `ai-base-url` address.
-  - Neither that address nor its model name is sent.
+  - Neither that address nor its model name is sent, since a deployment is
+    often named after the organisation.
+  - Other model names are sent as configured. A fine-tuned model's ID can
+    include your organisation's name, so turn the counts off if that
+    matters.
   - `cost_source` is `price-table`, `claude-code` or `unknown`.
 - **The two `$` fields** tell PostHog to create no person profile and to work
   out no location.
@@ -779,7 +789,8 @@ address, as with any request, and the project is set to discard it.
   `SWAB_TELEMETRY=false` turns it off everywhere at once.
 
 **It's never sent:**
-- from forks, or when it can't tell whether the repo is one;
+- from forks. Whether the repo is a fork comes from the run's event, or from
+  GitHub when the event doesn't say; no answer counts as not a fork;
 - from runs outside GitHub Actions;
 - by `check-setup`;
 - when a setting has an error.
@@ -790,6 +801,12 @@ the run.
 ## Side effects and small print
 
 **What leaves the runner:**
+- osv-scanner looks up your packages' names and versions in the OSV.dev
+  database (api.osv.dev), as any online scan does.
+- With `exploit-signals` on (the default), the CVE IDs of your findings are
+  sent to FIRST's EPSS API (api.first.org) for their scores, and CISA's public
+  list of exploited flaws is downloaded. That shows which CVEs affect the
+  repo.
 - With `ai-code-context` on (the default), a few lines of your source go to
   the AI provider.
 - With a Claude subscription token, Claude Code also loads hooks and MCP
@@ -809,7 +826,8 @@ the run.
 
 **Email security:**
 - Email uses TLS on port 465 and STARTTLS on other ports when the server
-  offers it, so a plain internal relay works.
+  offers it, so a plain internal relay (for example port 25) works. The
+  advisory list then crosses the network unencrypted.
 - If the server doesn't offer STARTTLS and `smtp-username` is set, the email
   fails rather than send the password unencrypted, unless `smtp-tls` is
   `none`.
@@ -826,8 +844,9 @@ that already had a header row doesn't get new headings: type them in.
 
 **Pinned versions:**
 - osv-scanner is pinned to v2.7.1, and Claude Code to 2.1.346.
-- `actions/cache` v6.1.0 and `actions/checkout` v7.0.1 are pinned by commit
-  SHA. Both run on Node.js 24, so self-hosted runners need Actions Runner
+- The action pins `actions/cache` v6.1.0, and the examples and the installer
+  pin `actions/checkout` v7.0.1, each by commit SHA so a moved tag can't
+  change them. Both run on Node.js 24, so self-hosted runners need Actions Runner
   2.327.1 or later.
 
 **Why `persist-credentials: false`:** both example workflows check out with
@@ -841,25 +860,22 @@ Everything else is Python's standard library.
 
 ## The installer in detail
 
-`gh git-swabbed init` asks for:
-- the notification channels;
-- the AI route;
-- whether to open fix pull requests;
-- whether to add the agent prompt;
-- whether to use the Security tab;
-- whether to send usage counts.
-
-Then it does the following:
-1. **Writes two files:** `.github/workflows/git-swabbed.yml` and a starter
+`gh git-swabbed init` goes through these steps in order:
+1. **Asks for the notification channels and the AI route.**
+2. **Asks whether to open fix pull requests.** If yes, it offers to turn on
+   "Allow GitHub Actions to create and approve pull requests" for the repo
+   that `gh repo view` names. That needs admin access. Workflows in that repo
+   can then approve pull requests too. The repo's default token permissions
+   are left as they are. With several git remotes it asks only after
+   `gh repo set-default`, since otherwise gh may pick the upstream repo.
+3. **Asks about the agent prompt and the Security tab.**
+4. **Writes two files:** `.github/workflows/git-swabbed.yml` and a starter
    `.github/git-swabbed.yml`, with your answers filled in and the rest
    commented out.
-2. **Lists the secrets** that setup needs, and offers to set each one through
+5. **Lists the secrets** that setup needs, and offers to set each one through
    the CLI.
-3. **With fix pull requests,** offers to turn on "Allow GitHub Actions to
-   create and approve pull requests" for the repo. That needs admin access,
-   and nothing else changes. With several git remotes it asks only after
-   `gh repo set-default`.
-4. **Tells you how to check the setup.**
+6. **Asks whether to send usage counts.**
+7. **Tells you how to check the setup.**
 
 It won't overwrite an existing setup unless run with `--force`. Set
 `GIT_SWABBED_ACTION` to set up your own copy of the action instead of
@@ -886,8 +902,10 @@ working on `@v1`.
 - The installer won't add a second workflow next to an old
   `.github/workflows/clap-clinic.yml`.
 
-**What changed:**
-- Notification and fix pull request titles start with `GitSwabbed:`.
+**What changed,** so check any filters or rules that match on these:
+- Notification and fix pull request titles start with `GitSwabbed:`. That
+  includes email subjects, Jira summaries, GitHub issue titles, and Slack's
+  `title` and `text`.
 - Fix branches are named `git-swabbed/fix-…`.
 - The old JSON config file (`.github/clap-clinic.json` or
   `.github/git-swabbed.json`) is no longer read: move its settings to
