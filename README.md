@@ -75,6 +75,36 @@ No AI is needed. With none, you still get the full results, as a plain list.
 | **Discreet** | Runs inside your own GitHub Actions, and results go only to the channels you set up. [What else leaves the runner](#side-effects-and-small-print). |
 | **Your own repo's packages aren't on trial** | A package your lockfile installs from a local path is never matched against registry advisories, so a squatter using its name can't get your own code flagged. |
 
+### How it compares
+
+Plenty of tools will test you. Here's where GitSwabbed's bedside manner
+differs, as of December 2026:
+
+- **Next to Dependabot alerts.** Dependabot alerts live on GitHub: the
+  Security tab, GitHub notifications and email. Getting them into Slack, Jira
+  or Linear means a third-party app or a workflow of your own. GitSwabbed
+  sends to those itself, and reports each advisory once, as a daily "here's
+  what's new", rather than a list of open alerts to dismiss. The two get on
+  fine: keep Dependabot's update PRs and let GitSwabbed break the news.
+- **Next to Renovate and Dependabot security updates.** Update bots open a pull
+  request and leave you to work out whether it matters. GitSwabbed's optional
+  AI looks at the lines of your code that use each affected package (and, with
+  Claude Code, reads the repo) before saying how worried to be. That opinion
+  arrives in the notification, not in a dashboard you have to visit.
+- **Next to hosted scanners such as Snyk.** Those need an account and give a
+  third party read access to your code. Free plans limit private-repo tests
+  and [repeat tests weekly](https://docs.snyk.io/working-with-snyk/what-counts-as-a-test).
+  GitSwabbed runs in your own GitHub Actions, daily, with no account, no test
+  limit and no licence fee. The AI is optional and uses your own key or
+  subscription.
+- **Across an organisation.** One workflow and one token scan every repo, with
+  nothing added to each one and no GitHub App to approve.
+
+**When to see a specialist instead:** GitSwabbed checks dependencies only. It
+doesn't scan your own code (SAST), check licences, enforce policies or block
+merges. If you need those, a full security platform is the right referral, and
+GitSwabbed still works alongside it.
+
 ## What's in the kit
 
 Every feature by how you connect an AI. Pick the level of bedside manner you
