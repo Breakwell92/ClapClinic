@@ -77,6 +77,7 @@ With no AI configured it still works and sends the plain list.
 | `.github/workflows/split-installer.yml` | Copies `installer/` to `Breakwell92/gh-git-swabbed`. |
 | `org-template/` | The organisation-wide template repo's README, settings and setup check; `build.sh` adds `example-org-workflow.yml` as its workflow. |
 | `.github/workflows/split-template.yml` | Publishes the built `org-template/` to `Breakwell92/git-swabbed-template`. |
+| `.github/workflows/benchmark.yml`, `benchmark/` | The benchmark: scans popular public repos and counts what GitSwabbed flags. |
 
 ## Publishing the action
 
@@ -557,6 +558,59 @@ notifications, not instead of them:
   was scanned, not the fix.
 - The SARIF file is also given as the `sarif-file` output, for anyone who
   wants to upload it elsewhere.
+
+## Benchmark
+
+`.github/workflows/benchmark.yml` scans popular public repos with
+GitSwabbed and counts what it flags, as a rough measure of coverage on real
+projects. It's only run from another workflow, so call it from a **private**
+repo of ours: its results list advisories in other people's projects, and
+they stay in that repo's artifacts. Each repo is cloned shallowly and read;
+nothing is notified, opened or uploaded, and no secret is passed in.
+
+```yaml
+name: Benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      count: {type: number, default: 50}
+      repos: {type: string, default: ""}
+jobs:
+  benchmark:
+    uses: Breakwell92/GitSwabbed/.github/workflows/benchmark.yml@v1
+    with:
+      count: ${{ inputs.count }}
+      repos: ${{ inputs.repos }}
+```
+
+1. **Picking the repos.** It searches GitHub for the most-starred public
+   repos in each language (JavaScript, TypeScript, Python, PHP, Java, Go,
+   Ruby, Rust and C# by default; `languages`), with at least `min-stars`
+   stars (1000), not forks or archived, and pushed to in the last 6 months.
+   It takes an even share of `count` (50, at most 256) from each language
+   and keeps only repos that commit a lockfile; the job summary lists the
+   rest and why. Each repo is pinned to its current commit. To repeat a
+   run, pass its list as `repos` (`owner/name@sha`, comma or space
+   separated); `repos.json` in the results has it.
+2. **Scanning.** One job per repo, `max-parallel` (10) at a time, runs
+   GitSwabbed (`git-swabbed-ref`, default `v1`) with `baseline: true`, so
+   every current advisory counts whatever its age. A scan that fails or
+   takes longer than `scan-timeout-minutes` (20, at most 100) is listed as
+   failed, never as clean.
+3. **Results.** The last job writes a table to the job summary and uploads
+   `benchmark.csv`, `benchmark.json` and `repos.json` as the `benchmark`
+   artifact: per repo, the lockfiles read, advisories by severity, malware,
+   actively exploited, fixable and scan time; and totals, including repos
+   with at least one advisory, advisories by ecosystem and the median a
+   repo.
+
+The counts show how much GitSwabbed flags, not whether each advisory
+matters to the code as used, or whether anything was missed. Each scan
+caches an empty list of reported advisories under the scanned repo's name
+in the calling repo; GitHub removes them after 7 days unused.
+
+The action's `results-file` output, which the benchmark reads, is a JSON
+file with each scan's counts and advisories, for anyone comparing scans.
 
 ## Good to know
 

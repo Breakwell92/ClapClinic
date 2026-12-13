@@ -323,6 +323,12 @@ outputs:
   sarif-file:
     description: With upload-sarif, the path of the SARIF file uploaded to code scanning.
     value: ${{ steps.watch.outputs.sarif-file }}
+  results-file:
+    description: >
+      Path of a JSON file with this scan's counts (by severity and ecosystem,
+      malware, fixable, lockfiles read) and the advisories reported, for
+      comparing scans. Empty when check-setup is on.
+    value: ${{ steps.watch.outputs.results-file }}
 
 runs:
   using: composite
@@ -534,6 +540,7 @@ runs:
         FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         UPLOAD_SARIF: ${{ inputs.upload-sarif }}
         SCAN_FILE: ${{ runner.temp }}/osv-results.json
+        RESULTS_FILE: ${{ runner.temp }}/git-swabbed-results.json
         SEEN_FILE: .git-swabbed/seen.json
         AI_PROVIDER: ${{ inputs.ai-provider }}
         AI_MODEL: ${{ inputs.ai-model }}
