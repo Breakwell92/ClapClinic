@@ -107,6 +107,7 @@ The lines to add for each channel:
           smtp-username: ${{ secrets.SWAB_SMTP_USERNAME }}
           smtp-password: ${{ secrets.SWAB_SMTP_PASSWORD }}
           email-to: security@example.com
+          email-from: gitswabbed@example.com   # needed if there's no login
 
           # Google Sheets (share the sheet with the service account's email)
           google-sheets-id: the-id-from-the-sheet-url
@@ -118,8 +119,7 @@ and `google-sheets-id` can instead go in a repo's own
 `.github/git-swabbed.yml`, to send that repo's findings elsewhere.
 
 **Fix pull requests:** add `create-pr: "true"` in both places `notify:`
-appears. The token needs Contents and Pull requests write access, and the
-repos must let GitHub Actions open pull requests.
+appears. The token needs Contents and Pull requests write access.
 
 For AI triage and the other options, see the comments in the workflow and
 [GitSwabbed's README](https://github.com/Breakwell92/GitSwabbed#settings).
