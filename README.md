@@ -15,6 +15,7 @@
 [![CI](https://github.com/Breakwell92/GitSwabbed/actions/workflows/ci.yml/badge.svg)](https://github.com/Breakwell92/GitSwabbed/actions/workflows/ci.yml)
 ![Testing](https://img.shields.io/badge/testing-daily-2ea44f)
 ![Judgement](https://img.shields.io/badge/judgement-none-8a63d2)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-1f2937)](LICENSE)
 
 [Quick start](#quick-start) ·
 [What's in the kit](#whats-in-the-kit) ·
@@ -979,7 +980,7 @@ working on `@v1`.
 | `list-repos/action.yml`, `list_repos.py` | Lists the repos the organisation-wide workflow scans. |
 | `example-config.yml` | Sample `.github/git-swabbed.yml`, with every setting. |
 | `vendor/` | The bundled copy of PyYAML. |
-| `installer/` | The GitHub CLI extension and its README. |
+| `installer/` | The GitHub CLI extension, its README and a copy of `LICENSE` (the extension repo is published on its own). |
 | `.github/workflows/split-installer.yml` | Copies `installer/` to `Breakwell92/gh-git-swabbed`. |
 | `org-template/` | The organisation-wide template repo; `build.sh` adds `example-org-workflow.yml` as its workflow. |
 | `.github/workflows/split-template.yml` | Publishes the built `org-template/` to `Breakwell92/git-swabbed-template`. |
@@ -1071,6 +1072,13 @@ to the code as used, or whether anything was missed.
 Pull request checks, SBOM export, licence checks, leaked-secret scanning,
 end-of-life version checks, severity thresholds and an ignore list,
 time-to-fix tracking, and a weekly all-clear digest.
+
+## Licence
+
+[MIT](LICENSE). Use it, fork it, share it around; just keep the licence notice
+with it. Bundled third-party files keep their own licences: PyYAML in
+[`vendor/`](vendor/) (MIT) and the Figtree font in
+[`.github/assets/source/`](.github/assets/source/) (SIL Open Font License).
 
 ---
 

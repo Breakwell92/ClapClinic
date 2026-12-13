@@ -186,10 +186,19 @@ class CopyStepTest(unittest.TestCase):
 
 
 class InstallerFolderTest(unittest.TestCase):
-    def test_only_the_extension_and_its_readme_are_published(self):
+    def test_only_the_extension_its_readme_and_licence_are_published(self):
         # Everything in installer/ is copied to the public extension repo.
         self.assertEqual(sorted(os.listdir(os.path.join(ROOT, "installer"))),
-                         ["README.md", EXTENSION])
+                         ["LICENSE", "README.md", EXTENSION])
+
+    def test_the_published_licence_matches_the_repo_licence(self):
+        # The extension repo is published on its own, so it carries a copy of
+        # the licence, which must not drift from the one at the root.
+        with open(os.path.join(ROOT, "LICENSE")) as f:
+            root = f.read()
+        with open(os.path.join(ROOT, "installer", "LICENSE")) as f:
+            self.assertEqual(f.read(), root)
+        self.assertTrue(root.startswith("MIT License\n"))
 
     def test_the_extension_is_executable_in_git(self):
         try:
