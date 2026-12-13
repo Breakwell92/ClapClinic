@@ -51,7 +51,7 @@ class SecretNameTest(unittest.TestCase):
         # Each channel's block, from its case label to its ;;
         blocks = re.findall(r"\n +([a-z-]+(?: \| [a-z-]+)*)\)\n(.*?)\n +;;", text, re.S)
         labels = [label for label, _ in blocks]
-        for expected in ("slack", "jira", "email", "webhook", "google-sheets",
+        for expected in ("slack", "jira", "linear", "email", "webhook", "google-sheets",
                          "anthropic | openai | gemini", "claude-code"):
             self.assertIn(expected, labels)
         for label, block in blocks:

@@ -473,7 +473,8 @@ class HelpersTest(unittest.TestCase):
                      "google-service-account-json", "jira-email", "smtp-username"):
             self.assertIn(name, found)
         self.assertIn("smtp-" + "password", found)
-        self.assertEqual(len(found), 11)
+        self.assertIn("linear-api-key", found)
+        self.assertEqual(len(found), 12)
         self.assertFalse(found & sc.NOT_SECRET)
 
     def test_gh_api_uses_the_server_host_a_timeout_and_reads_the_status(self):

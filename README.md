@@ -54,8 +54,8 @@ is no longer read: move its settings to `.github/git-swabbed.yml` (see
    Vulnerabilities list, and its EPSS score. The most dangerous come first.
 4. **Triages with AI** (optional), using your own provider.
 5. **Opens a fix pull request** (optional).
-6. **Notifies** Slack, Jira, email, a GitHub issue, a generic webhook and/or a
-   Google Sheets log.
+6. **Notifies** Slack, Jira, Linear, email, a GitHub issue, a generic webhook
+   and/or a Google Sheets log.
 7. **Shows alerts in the Security tab** (optional, `upload-sarif`).
 
 With no AI configured it still works and sends the plain list.
@@ -133,8 +133,8 @@ gh extension install Breakwell92/gh-git-swabbed
 gh git-swabbed init
 ```
 
-It asks which notification channels (Slack, Jira, email, a webhook, GitHub
-issues, Google Sheets) and AI route you want and whether to allow fix pull
+It asks which notification channels (Slack, Jira, Linear, email, a webhook,
+GitHub issues, Google Sheets) and AI route you want and whether to allow fix pull
 requests, then:
 
 - writes `.github/workflows/git-swabbed.yml` and a starter
@@ -186,6 +186,7 @@ job fails if anything needed is missing.
 | What | How |
 |---|---|
 | Jira | signs in (`/myself`) and finds the project |
+| Linear | finds the team, and the project, state, assignee and labels if set, as a real run does; a missing label is a warning |
 | Email | connects and logs in, then quits with nothing sent |
 | Google Sheets | reads the sheet's title (writing isn't tested, so share the sheet with the service account as an editor) |
 | AI | asks the provider about the model; for claude-code with an API key, only the key; an OpenAI-compatible service with no model list, and a Claude subscription token, can't be tested this way |
@@ -314,6 +315,7 @@ the cache saving (see
 | `fixes:` | `create-pr`, `ai-fix`, `ai-fix-allowed-tools` | none |
 | `slack:` | `mention`: `slack-mention`, `max-length`: `slack-max-length` | `slack-webhook-url` |
 | `jira:` | `project-key`: `jira-project-key`, `issue-type`: `jira-issue-type`, `assignee-account-id`: `jira-assignee-account-id`, `labels`: `jira-labels`, `email`: `jira-email` | `jira-base-url`, `jira-api-token` |
+| `linear:` | `team`: `linear-team`, `project`: `linear-project`, `labels`: `linear-labels`, `assignee`: `linear-assignee`, `state`: `linear-state`, `priority`: `linear-priority` | `linear-api-key` |
 | `email:` | `to`: `email-to`, `from`: `email-from`, `smtp-port`, `smtp-username` | `smtp-host`, `smtp-password`, `smtp-tls` |
 | `github-issue:` | `assignees`: `issue-assignees`, `labels`: `issue-labels`, `mention`: `issue-mention` | none |
 | `webhook:` | none | `webhook-url`, `webhook-auth-header` |
@@ -434,6 +436,8 @@ changed.
 - **Jira**: `jira-assignee-account-id` and `jira-labels`, for automations that
   act on assignment or labels. The default labels are `security,clap-clinic`,
   kept from before the rename until v2.
+- **Linear**: `linear-assignee`, `linear-labels` and `linear-state`, for
+  automations or agents that act on assignment, labels or state.
 - **Slack**: `slack-mention` to ping a person or bot. Slack gets a short
   overview rather than the full list: counts by severity, the fix pull
   request, then the AI triage or one line per affected package (most urgent
@@ -456,7 +460,7 @@ changed.
   own limit (about 3000 characters) counts it too. A message step that fails
   inside Slack is not reported back to the action.
 - **GitHub issue**: `issue-assignees`, `issue-labels`, `issue-mention`.
-- **Jira and GitHub issues** get a short overview rather than the full list:
+- **Jira, Linear and GitHub issues** get a short overview rather than the full list:
   the count by severity, the fix pull request, the AI triage, the 5 most
   urgent advisories (those still needing work before those the pull request
   fixes; then malware, actively exploited, new before old on a first or baseline run,
@@ -467,6 +471,47 @@ changed.
   Its `event` is `clap_clinic.findings`, kept from before the rename until
   v2.
 - **Google Sheets**: one row per finding as a running log.
+
+## Linear
+
+`notify: linear` creates one Linear issue per run with new advisories, like
+Jira: the same title and short overview (Linear shows the Markdown as it
+is), the AI triage and, with `agent-prompt`, the agent prompt.
+
+1. In Linear, open **Settings > Security & access > Personal API keys** and
+   create a key. It acts as you. It needs to read (to look up the team,
+   project, state, user and labels) and to create issues: choose **Read**
+   and **Create issues** rather than full access, and limit it to the team
+   if you like. An OAuth app token with the `read` and `issues:create`
+   scopes works too. The setup check's `live` mode confirms the reading.
+2. Add it as a secret and pass it to the action:
+
+   ```
+   gh secret set SWAB_LINEAR_API_KEY
+   ```
+
+   ```yaml
+   with:
+     notify: linear
+     linear-api-key: ${{ secrets.SWAB_LINEAR_API_KEY }}
+     linear-team: SEC
+   ```
+
+| Input | Config file | |
+|---|---|---|
+| `linear-api-key` | input only | Required. A personal API key or OAuth token, from a secret. |
+| `linear-team` | `linear.team` | Required. The team's key (`SEC`) or ID. |
+| `linear-project` | `linear.project` | The name or ID of a project the team is part of. |
+| `linear-labels` | `linear.labels` | Label names from the team or the workspace (not a parent team's). One that isn't found, a label group, or a second label from one group is warned about and left off. |
+| `linear-assignee` | `linear.assignee` | A user's email or ID. |
+| `linear-state` | `linear.state` | A workflow state name, such as `Triage` or `Todo`. Default: the team's default state. |
+| `linear-priority` | `linear.priority` | `auto` (the default) sets it from the worst severity in the run: malware and critical Urgent, high High, moderate Medium, low or unknown Low. `none` leaves it unset; `0` to `4` sets that priority. |
+
+A team, project, state or assignee that can't be found fails the Linear
+channel with a message naming the setting; the other channels still send.
+Each name is looked up when the issue is created, so renaming one in Linear
+needs the setting changed too. Run the setup check with `live` to test them
+all without creating anything.
 
 ## Alerts in the Security tab
 

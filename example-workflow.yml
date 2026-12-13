@@ -94,6 +94,12 @@ jobs:
           jira-email: ${{ secrets.SWAB_JIRA_EMAIL }}
           jira-api-token: ${{ secrets.SWAB_JIRA_API_TOKEN }}
 
+          # For notify: linear (team, project, labels, assignee, state and
+          # priority can go in the config file instead):
+          # linear-api-key: ${{ secrets.SWAB_LINEAR_API_KEY }}
+          # linear-team: SEC
+          # linear-labels: security
+
           # Hand-offs to your own automation:
           # slack-mention: "<@U012ABCDEF>" # ping a person or bot in the Slack message
           # webhook-url: ${{ secrets.SWAB_WEBHOOK_URL }} # findings as JSON to any URL

@@ -80,6 +80,13 @@ CONFIG_LAYOUT = [
     ("jira", "email", "jira-email", True),
     ("jira", "base-url", "jira-base-url", False),
     ("jira", "api-token", "jira-api-token", False),
+    ("linear", "team", "linear-team", True),
+    ("linear", "project", "linear-project", True),
+    ("linear", "labels", "linear-labels", True),
+    ("linear", "assignee", "linear-assignee", True),
+    ("linear", "state", "linear-state", True),
+    ("linear", "priority", "linear-priority", True),
+    ("linear", "api-key", "linear-api-key", False),
     ("email", "to", "email-to", True),
     ("email", "from", "email-from", True),
     ("email", "smtp-port", "smtp-port", True),
@@ -760,7 +767,7 @@ def add_exploit_signals(findings):
 GIT_HIDDEN_ENV = {
     "GH_TOKEN", "GITHUB_TOKEN", "AI_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
     "SLACK_WEBHOOK_URL", "WEBHOOK_URL", "WEBHOOK_AUTH_HEADER", "JIRA_API_TOKEN",
-    "SMTP_PASSWORD", "GOOGLE_SERVICE_ACCOUNT_JSON",
+    "LINEAR_API_KEY", "SMTP_PASSWORD", "GOOGLE_SERVICE_ACCOUNT_JSON",
     "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
 }
 
@@ -1036,6 +1043,9 @@ SLACK_PACKAGES_LIMIT = 10
 # Advisories listed in a Jira or GitHub issue; the run has the rest.
 ISSUE_FINDINGS_LIMIT = 5
 JIRA_LIMIT = 32000
+# Linear documents no size limit for a description; this keeps one the size
+# GitHub allows, far more than the overview needs.
+LINEAR_LIMIT = 65000
 GITHUB_ISSUE_LIMIT = 65000
 
 
@@ -1294,6 +1304,187 @@ def notify_jira(title, body, ctx):
     print(f"  created {issue.get('key') if isinstance(issue, dict) else issue}")
 
 
+LINEAR_API = "https://api.linear.app/graphql"
+UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+# Linear's priorities: 1 urgent, 2 high, 3 medium, 4 low (0 is no priority).
+LINEAR_PRIORITY = {"malicious": 1, "critical": 1, "high": 2, "moderate": 3, "low": 4, "unknown": 4}
+
+
+def linear_query(query, variables=None):
+    """Runs one GraphQL request against Linear and returns its data, or
+    raises RuntimeError saying what went wrong in plain words."""
+    key = env("LINEAR_API_KEY")
+    # A personal API key goes as it is; an OAuth token needs Bearer.
+    auth = f"Bearer {key}" if key.startswith("lin_oauth_") else key
+    try:
+        answer = post_json(LINEAR_API, {"query": query, "variables": variables or {}},
+                           {"Authorization": auth})
+    except RuntimeError as e:
+        raise RuntimeError(linear_error(str(e))) from None
+    if not isinstance(answer, dict):
+        raise RuntimeError(f"Linear sent an answer that isn't JSON: {str(answer)[:200]}")
+    if answer.get("errors"):
+        raise RuntimeError(linear_error(json.dumps(answer["errors"])))
+    return answer.get("data") or {}
+
+
+def linear_error(text):
+    """Linear reports a bad key or the rate limit as a GraphQL error, with
+    HTTP 200, 400 or 401 depending on where it was caught."""
+    if "AUTHENTICATION_ERROR" in text or text.startswith("HTTP 401"):
+        return ("Linear refused the API key. Check linear-api-key: a personal API key "
+                "from Linear's Settings > Security & access, or an OAuth token")
+    if "RATELIMITED" in text or text.startswith("HTTP 429"):
+        return "Linear's rate limit was reached; the next run will try again"
+    if "FORBIDDEN" in text or text.startswith("HTTP 403"):
+        return f"Linear says the API key may not do this: {text[:300]}"
+    return f"Linear: {text[:500]}"
+
+
+def linear_nodes(data, field):
+    """data[field]["nodes"], or a clear error if Linear answered oddly."""
+    try:
+        return list(data[field]["nodes"])
+    except (KeyError, TypeError):
+        raise RuntimeError(f"Linear's answer has no {field} list: {json.dumps(data)[:200]}") from None
+
+
+def linear_one(kind, setting, nodes, value, where=""):
+    """The single match for value, or a clear error naming the setting."""
+    if not nodes:
+        raise RuntimeError(f"{setting}: no {kind} '{value}' found {where or 'in Linear'}, "
+                           "or the API key can't see it")
+    if len(nodes) > 1:
+        raise RuntimeError(f"{setting}: more than one {kind} matches '{value}'{' ' + where if where else ''}; use its ID")
+    return nodes[0]
+
+
+def linear_resolve():
+    """Looks up the team, and any project, state, assignee and labels that
+    are set, with read-only queries. Returns (the issueCreate input without
+    title and description, a description of what was found, warnings)."""
+    team = env("LINEAR_TEAM")
+    match = {"id": {"eq": team}} if UUID.match(team) else {"key": {"eqIgnoreCase": team}}
+    nodes = linear_nodes(linear_query(
+        "query($f: TeamFilter) { teams(filter: $f, first: 2) { nodes { id key } } }",
+        {"f": match}), "teams")
+    team_node = linear_one("team", "linear-team", nodes, team)
+    team_id, in_team = team_node["id"], f"in team {team_node['key']}"
+    found = [f"team {team_node['key']}"]
+    fields, warnings = {"teamId": team_id}, []
+
+    project = env("LINEAR_PROJECT")
+    if project:
+        match = {"id": {"eq": project}} if UUID.match(project) else {"name": {"eqIgnoreCase": project}}
+        nodes = linear_nodes(linear_query(
+            "query($f: ProjectFilter) { projects(filter: $f, first: 50) "
+            "{ nodes { id name teams { nodes { id } } } } }",
+            {"f": match}), "projects")
+        # Only a project the team is part of can hold its issues; another
+        # team's project of the same name doesn't count.
+        nodes = [n for n in nodes
+                 if any(t.get("id") == team_id for t in (n.get("teams") or {}).get("nodes") or [])]
+        node = linear_one("project", "linear-project", nodes, project, in_team)
+        fields["projectId"] = node["id"]
+        found.append(f"project {node['name']}")
+
+    state = env("LINEAR_STATE")
+    if state:
+        nodes = linear_nodes(linear_query(
+            "query($f: WorkflowStateFilter) { workflowStates(filter: $f, first: 2) "
+            "{ nodes { id name } } }",
+            {"f": {"team": {"id": {"eq": team_id}}, "name": {"eqIgnoreCase": state}}},
+        ), "workflowStates")
+        node = linear_one("state", "linear-state", nodes, state, in_team)
+        fields["stateId"] = node["id"]
+        found.append(f"state {node['name']}")
+
+    assignee = env("LINEAR_ASSIGNEE")
+    if assignee:
+        match = ({"id": {"eq": assignee}} if UUID.match(assignee)
+                 else {"email": {"eqIgnoreCase": assignee}})
+        nodes = linear_nodes(linear_query(
+            "query($f: UserFilter) { users(filter: $f, first: 2) { nodes { id name } } }",
+            {"f": match}), "users")
+        node = linear_one("user", "linear-assignee", nodes, assignee)
+        fields["assigneeId"] = node["id"]
+        found.append(f"assignee {node['name']}")
+
+    labels = csv("LINEAR_LABELS")
+    if labels:
+        nodes = linear_nodes(linear_query(
+            "query($f: IssueLabelFilter) { issueLabels(filter: $f, first: 250) "
+            "{ nodes { id name isGroup team { id } parent { id name } } } }",
+            {"f": {"or": [{"name": {"eqIgnoreCase": name}} for name in labels]}},
+        ), "issueLabels")
+        # The workspace's labels (no team) and the team's own can go on its
+        # issues; a parent team's labels aren't looked for.
+        usable = {}
+        for n in nodes:
+            if not n.get("team") or n["team"].get("id") == team_id:
+                usable.setdefault(n["name"].lower(), n)
+        ids, groups = [], {}
+        for name in labels:
+            n = usable.get(name.lower())
+            if not n:
+                warnings.append(f"linear-labels: no label '{name}' {in_team} or the workspace, "
+                                "so the issue is created without it")
+            elif n.get("isGroup"):
+                warnings.append(f"linear-labels: '{name}' is a label group, which can't go on an "
+                                "issue; name one of its labels instead")
+            elif n["id"] in ids:
+                continue
+            elif (n.get("parent") or {}).get("id") in groups:
+                # Linear allows one label from each group.
+                parent = n["parent"]
+                warnings.append(f"linear-labels: '{name}' and '{groups[parent['id']]}' are both in "
+                                f"the group '{parent.get('name')}', which allows one; "
+                                f"'{name}' is left off")
+            else:
+                ids.append(n["id"])
+                if n.get("parent"):
+                    groups[n["parent"]["id"]] = name
+        if ids:
+            fields["labelIds"] = ids
+            found.append(f"{len(ids)} label{'' if len(ids) == 1 else 's'}")
+    return fields, ", ".join(found), warnings
+
+
+def linear_priority(findings):
+    """The issue's priority from linear-priority: auto (from the worst
+    severity), none, or a fixed 0 to 4. None means leave it unset."""
+    value = env("LINEAR_PRIORITY", "auto").lower()
+    if value == "auto":
+        bands = [severity_band(f) for f in findings] or ["unknown"]
+        return LINEAR_PRIORITY[min(bands, key=SEVERITY_BANDS.index)]
+    if value == "none":
+        return None
+    if value in ("0", "1", "2", "3", "4"):
+        return int(value)
+    raise RuntimeError(f"linear-priority must be auto, none or 0 to 4, not '{value}'")
+
+
+def notify_linear(title, body, ctx):
+    # Checked before any request, so a typo costs nothing.
+    priority = linear_priority(ctx.get("findings") or [])
+    fields, _, warnings = linear_resolve()
+    for warning in warnings:
+        print(f"::warning::{workflow_data(warning)}")
+    # A short overview, like Jira's; Linear renders the Markdown.
+    fields.update({"title": title, "description": issue_body(ctx, LINEAR_LIMIT)})
+    if priority is not None:
+        fields["priority"] = priority
+    data = linear_query(
+        "mutation($input: IssueCreateInput!) { issueCreate(input: $input) "
+        "{ success issue { identifier url } } }",
+        {"input": fields})
+    created = data.get("issueCreate") or {}
+    if not created.get("success"):
+        raise RuntimeError(f"Linear did not create the issue: {json.dumps(data)[:300]}")
+    issue = created.get("issue") or {}
+    print(f"  created {issue.get('identifier')} {issue.get('url') or ''}".rstrip())
+
+
 def notify_email(title, body, ctx):
     msg = EmailMessage()
     msg["Subject"] = title
@@ -1510,6 +1701,7 @@ def notify_google_sheets(title, body, ctx):
 CHANNELS = {
     "slack": (["SLACK_WEBHOOK_URL"], notify_slack),
     "jira": (["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN", "JIRA_PROJECT_KEY"], notify_jira),
+    "linear": (["LINEAR_API_KEY", "LINEAR_TEAM"], notify_linear),
     "email": (["SMTP_HOST", "EMAIL_TO"], notify_email),
     "webhook": (["WEBHOOK_URL"], notify_webhook),
     "github-issue": (["GH_TOKEN"], notify_github_issue),

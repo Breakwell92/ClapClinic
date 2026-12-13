@@ -251,6 +251,38 @@ inputs:
     description: Jira API token. Pass it from a secret.
     default: ""
 
+  linear-api-key:
+    description: >
+      Linear personal API key (Settings > Security & access), or an OAuth
+      token that can create issues. Pass it from a secret.
+    default: ""
+  linear-team:
+    description: Key (for example SEC) or ID of the Linear team to create the issue in.
+    default: ""
+  linear-project:
+    description: Optional. Name or ID of a Linear project the team is part of.
+    default: ""
+  linear-labels:
+    description: >
+      Optional. Label names, comma separated, from the team or the workspace
+      (not a parent team's). A label that isn't found, a label group, or a
+      second label from one group is warned about and left off.
+    default: ""
+  linear-assignee:
+    description: Optional. Email or ID of the Linear user to assign the issue to.
+    default: ""
+  linear-state:
+    description: >
+      Optional. Workflow state name, for example Triage or Todo. Default:
+      the team's default state.
+    default: ""
+  linear-priority:
+    description: >
+      auto (the default) sets the priority from the worst severity: malware
+      and critical Urgent, high High, moderate Medium, low or unknown Low.
+      none leaves it unset; 0 to 4 sets that priority.
+    default: ""
+
   smtp-host:
     description: SMTP server host name.
     default: ""
@@ -538,6 +570,13 @@ runs:
         JIRA_ISSUE_TYPE: ${{ inputs.jira-issue-type }}
         JIRA_EMAIL: ${{ inputs.jira-email }}
         JIRA_API_TOKEN: ${{ inputs.jira-api-token }}
+        LINEAR_API_KEY: ${{ inputs.linear-api-key }}
+        LINEAR_TEAM: ${{ inputs.linear-team }}
+        LINEAR_PROJECT: ${{ inputs.linear-project }}
+        LINEAR_LABELS: ${{ inputs.linear-labels }}
+        LINEAR_ASSIGNEE: ${{ inputs.linear-assignee }}
+        LINEAR_STATE: ${{ inputs.linear-state }}
+        LINEAR_PRIORITY: ${{ inputs.linear-priority }}
         SMTP_HOST: ${{ inputs.smtp-host }}
         SMTP_PORT: ${{ inputs.smtp-port }}
         SMTP_TLS: ${{ inputs.smtp-tls }}
