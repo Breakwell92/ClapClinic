@@ -108,6 +108,18 @@ differs, as of December 2026:
 - **Across an organisation.** One workflow and one token scan every private
   repo the token can reach, plus the public ones you list (up to 256 a run),
   with nothing added to each one and no GitHub App to approve.
+- **Inside your containers too.** `images` scans the OS and language packages
+  inside your container images, not just the lockfiles in the repo.
+- **Your choice of AI, or none.** Anthropic, OpenAI, Gemini or any
+  OpenAI-compatible service, including a model you host yourself, so the code
+  context can stay on your network. GitHub's own route, assigning an alert to
+  an AI agent, needs
+  [Copilot and GitHub Code Security](https://github.blog/changelog/2026-04-07-dependabot-alerts-are-now-assignable-to-ai-agents-for-remediation/).
+- **Works with the coding agent you already use.** `agent-prompt` adds a
+  ready-made brief to each notification for whichever agent you like, with no
+  AI needed in GitSwabbed itself.
+- **Your records, and the bill.** Google Sheets or the webhook keeps a history
+  you own, and every notification says what the AI cost for that run.
 
 **When to see a specialist instead:** GitSwabbed checks dependencies only. It
 doesn't scan your own code (SAST), check licences or enforce policies, and
