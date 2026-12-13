@@ -80,6 +80,54 @@ No AI is needed. With none, you still get the full results, as a plain list.
 | **Discreet** | Runs inside your own GitHub Actions, and results go only to the channels you set up. [What else leaves the runner](#side-effects-and-small-print). |
 | **Your own repo's packages aren't on trial** | A package your lockfile installs from a local path is never matched against registry advisories, so a squatter using its name can't get your own code flagged. |
 
+### How it compares
+
+Plenty of tools will test you. Here's where GitSwabbed's bedside manner
+differs, as of December 2026:
+
+- **Next to Dependabot alerts.** Dependabot alerts live on GitHub: the
+  Security tab, GitHub notifications and email. Getting them into Slack, Jira
+  or Linear means a separate app or a workflow of your own. GitSwabbed sends to
+  those itself and, by default, reports each advisory once, as a daily "here's
+  what's new", rather than a list of open alerts to dismiss. The two get on
+  fine: keep Dependabot's update PRs and let GitSwabbed break the news.
+- **Next to update bots.** Renovate opens a pull request and leaves you to
+  work out whether it matters. Dependabot now marks whether vulnerable code is
+  reachable, for JavaScript and TypeScript
+  ([in preview](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-reachability-analysis-for-dependabot-alerts)),
+  as a verdict on the alert. GitSwabbed's optional AI writes a short opinion on
+  how worried to be and what to do, and sends it with the notification. For npm
+  and Composer it looks at the lines of your code that use each affected
+  package. With Claude Code it reads the repo itself, in any ecosystem.
+- **Next to hosted scanners such as Snyk.** Their repo integrations need an
+  account and give a third party read access to your code, and free plans cap
+  private-repo tests ([Snyk Free: 200 Open Source tests](https://snyk.io/plans/)).
+  GitSwabbed runs in your own GitHub Actions, daily, with no account, no test
+  quota and no licence fee. The AI is optional and uses your own key or
+  subscription.
+- **Across an organisation.** One workflow and one token scan every private
+  repo the token can reach, plus the public ones you list (up to 256 a run),
+  with nothing added to each one and no GitHub App to approve.
+- **Inside your containers too.** `images` scans the OS and language packages
+  inside your container images, not just the lockfiles in the repo.
+- **Your choice of AI, or none.** Anthropic, OpenAI, Gemini or any
+  OpenAI-compatible service, including a model you host yourself, so the code
+  context can stay on your network. GitHub's own route, assigning an alert to
+  an AI agent, needs
+  [Copilot and GitHub Code Security](https://github.blog/changelog/2026-04-07-dependabot-alerts-are-now-assignable-to-ai-agents-for-remediation/).
+- **Works with the coding agent you already use.** `agent-prompt` adds a
+  ready-made brief to each notification for whichever agent you like, with no
+  AI needed in GitSwabbed itself.
+- **Your records, and the bill.** Google Sheets keeps a log you own, and the
+  webhook can feed your own. When AI is used, each notification ends with its
+  tokens and, for Claude Code or Anthropic's API, what it cost.
+
+**When to see a specialist instead:** GitSwabbed checks dependencies only. It
+doesn't scan your own code (SAST), check licences or enforce policies, and
+it isn't built to gate merges, although `fail-on-findings` can fail the
+job. If you need those, a full security platform is the right
+referral, and GitSwabbed still works alongside it.
+
 ## What's in the kit
 
 Every feature by how you connect an AI. Pick the level of bedside manner you
