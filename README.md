@@ -1,6 +1,11 @@
 <div align="center">
 
-# GitSwabbed
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/gitswabbed-logo-dark.svg">
+    <img alt="GitSwabbed" src=".github/assets/gitswabbed-logo-light.svg" width="440">
+  </picture>
+</h1>
 
 ### Get swabbed. Every day. Before your dependencies give you something.
 
@@ -961,6 +966,7 @@ working on `@v1`.
 | `org-template/` | The organisation-wide template repo; `build.sh` adds `example-org-workflow.yml` as its workflow. |
 | `.github/workflows/split-template.yml` | Publishes the built `org-template/` to `Breakwell92/git-swabbed-template`. |
 | `.github/workflows/benchmark.yml`, `benchmark/` | The benchmark. |
+| `.github/assets/` | The logo, avatar, favicon and social preview card. `source/build.py` rebuilds the SVGs, with the text as outlines in the bundled Figtree font; the two PNGs are exported from their SVGs by hand (see the script's notes). |
 
 </details>
 
