@@ -95,24 +95,24 @@ differs, as of December 2026:
   work out whether it matters. Dependabot now marks whether vulnerable code is
   reachable, for JavaScript and TypeScript
   ([in preview](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-reachability-analysis-for-dependabot-alerts)),
-  as a label on the alert. GitSwabbed's optional AI writes a short opinion on
+  as a verdict on the alert. GitSwabbed's optional AI writes a short opinion on
   how worried to be and what to do, and sends it with the notification. For npm
   and Composer it looks at the lines of your code that use each affected
   package. With Claude Code it reads the repo itself, in any ecosystem.
 - **Next to hosted scanners such as Snyk.** Their repo integrations need an
   account and give a third party read access to your code, and free plans cap
-  private-repo tests
-  ([Snyk: 200 Open Source tests a month](https://docs.snyk.io/platform-administration/snyk-platform-subscription/legacy-plans/usage-settings)).
+  private-repo tests ([Snyk Free: 200 Open Source tests](https://snyk.io/plans/)).
   GitSwabbed runs in your own GitHub Actions, daily, with no account, no test
   quota and no licence fee. The AI is optional and uses your own key or
   subscription.
-- **Across an organisation.** One workflow and one token scan every repo the
-  token can reach (up to 256 a run), with nothing added to each one and no
+- **Across an organisation.** One workflow and one token scan every private repo
+  the token can reach, plus the public ones you list (up to 256 a run), with nothing added to each one and no
   GitHub App to approve.
 
 **When to see a specialist instead:** GitSwabbed checks dependencies only. It
 doesn't scan your own code (SAST), check licences or enforce policies, and
-it isn't built to gate merges, although `fail-on-findings` can fail the job. If you need those, a full security platform is the right
+it isn't built to gate merges, although `fail-on-findings` can fail the
+job. If you need those, a full security platform is the right
 referral, and GitSwabbed still works alongside it.
 
 ## What's in the kit
