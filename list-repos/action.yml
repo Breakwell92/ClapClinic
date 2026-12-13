@@ -1,0 +1,60 @@
+name: GitSwabbed list repos
+description: >
+  Lists the repos GitSwabbed's organisation-wide workflow scans: every private
+  repo the token can reach, plus public repos only when public-repos says so.
+  See example-org-workflow.yml.
+
+inputs:
+  token:
+    description: >
+      The token that reaches the repos to scan, such as a fine-grained
+      personal access token. Private repos are chosen by it.
+    required: true
+  owner:
+    description: The organisation or username whose repos to list.
+    default: ${{ github.repository_owner }}
+  config-file:
+    description: >
+      The central repo's config file, read for its organisation section.
+      Check the central repo out first. "none" ignores it.
+    default: .github/git-swabbed.yml
+  public-repos:
+    description: >
+      Public repos to scan as well: "none", "all", or owner/name values,
+      comma separated. Wins over organisation.public-repos in the config
+      file. Empty means the file's value, or none.
+    default: ""
+  missing-repos:
+    description: >
+      What to do when a repo listed in public-repos is not found: "warn"
+      (the default) or "fail". Wins over organisation.missing-repos.
+    default: ""
+  notify:
+    description: >
+      The notify value given to the scan. With github-issue (or create-pr on),
+      repos the token can only read are warned about.
+    default: ""
+  create-pr:
+    description: The create-pr value given to the scan.
+    default: ""
+
+outputs:
+  list:
+    description: The repos to scan, as a JSON list of owner/name.
+    value: ${{ steps.list.outputs.list }}
+
+runs:
+  using: composite
+  steps:
+    - name: List the repos
+      id: list
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        OWNER: ${{ inputs.owner }}
+        CONFIG_FILE: ${{ inputs.config-file }}
+        PUBLIC_REPOS: ${{ inputs.public-repos }}
+        MISSING_REPOS: ${{ inputs.missing-repos }}
+        NOTIFY: ${{ inputs.notify }}
+        CREATE_PR: ${{ inputs.create-pr }}
+      run: python3 "$GITHUB_ACTION_PATH/../list_repos.py"

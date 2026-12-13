@@ -1,6 +1,6 @@
 # One workflow that watches every repo in the organisation, or in a personal
-# account: gh repo list works for both (ORG below is the repo owner; set it to
-# a username or another organisation to watch that one). Put it in a single
+# account: the list step's owner is the repo's owner by default; set it to
+# a username or another organisation to watch that one. Put it in a single
 # repo (for example your-org/security) as .github/workflows/git-swabbed.yml.
 # The other repos need no changes. Offering it as a workflow template needs an
 # organisation: personal accounts have no workflow templates.
@@ -9,6 +9,14 @@
 # token or GitHub App token that can read the repos you want watched. If you
 # turn on create-pr or the github-issue channel, it also needs write access to
 # contents, pull requests and issues on those repos.
+#
+# Which repos: every private repo the token can reach (so choose them when
+# making the token), and no public repos unless the central repo's
+# .github/git-swabbed.yml says so:
+#   organisation:
+#     public-repos: all                # or a list: [your-org/site, your-org/sdk]
+# A fine-grained token can read every public repo, which is why they are
+# opt-in. Archived repos and forks are skipped.
 name: GitSwabbed (all repos)
 
 on:
@@ -25,22 +33,23 @@ jobs:
     outputs:
       list: ${{ steps.list.outputs.list }}
     steps:
+      # For the organisation section of this repo's .github/git-swabbed.yml.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Fails the run if the token can't list the repos, rather than writing
+      # an empty list that would quietly skip every repo.
       - name: List the repos
         id: list
-        # bash, not the default shell, turns on pipefail: if gh fails (a
-        # missing or expired token), this step fails instead of writing an
-        # empty list that would quietly skip every repo.
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.SWAB_ORG_TOKEN }}
-          ORG: ${{ github.repository_owner }}
-        run: |
-          # Skips archived repos and forks. ORG can be an organisation or a
-          # username. To watch a fixed set instead, replace this with:
-          # list='["your-org/app","your-org/api"]'
-          list=$(gh repo list "$ORG" --no-archived --source --limit 250 \
-            --json nameWithOwner | jq -c '[.[].nameWithOwner]')
-          echo "list=$list" >> "$GITHUB_OUTPUT"
+        uses: Breakwell92/GitSwabbed/list-repos@v1
+        with:
+          token: ${{ secrets.SWAB_ORG_TOKEN }}
+          owner: ${{ github.repository_owner }}
+          # The same notify (and create-pr, if you set it) as the scan below,
+          # so repos the token can only read are warned about when issues or
+          # fix PRs need write access there.
+          notify: slack,webhook
 
   watch:
     needs: repos

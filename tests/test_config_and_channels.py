@@ -263,6 +263,12 @@ class LoadConfigFileTest(ConfigFileTestCase):
                 self.assertNotIn("SLACK_MENTION", os.environ)
                 self.assertNotIn("NOTIFY", os.environ)
 
+    def test_the_organisation_section_is_ignored_by_a_scan(self):
+        # It's for the organisation-wide workflow's repo list (list_repos.py).
+        cc, path = self.load("organisation:\n  public-repos: all\n  anything: x\nslack:\n  mention: hi\n")
+        self.assertEqual(cc.CONFIG_ERRORS, [])
+        self.assertEqual(os.environ["SLACK_MENTION"], "hi")
+
     def test_an_unhashable_key_is_reported_not_raised(self):
         cc, path = self.load("? [a]\n: x\n")
         self.assertEqual(len(cc.CONFIG_ERRORS), 1)
@@ -351,7 +357,14 @@ class LoadConfigFileTest(ConfigFileTestCase):
         self.assertEqual(cc.CONFIG_ERRORS, [])
 
     def test_yaml_is_not_imported_without_a_config_file(self):
-        sys.modules.pop("yaml", None)
+        # Take out the yaml package and its submodules, and put them back
+        # after: popping only "yaml" would leave a later import of it without
+        # attributes such as yaml.constructor.
+        saved = {name: module for name, module in sys.modules.items()
+                 if name == "yaml" or name.startswith("yaml.")}
+        for name in saved:
+            del sys.modules[name]
+        self.addCleanup(sys.modules.update, saved)
         load_git_swabbed(self)
         self.assertNotIn("yaml", sys.modules)
 
