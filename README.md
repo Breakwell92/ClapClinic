@@ -936,7 +936,7 @@ working on `@v1`.
 | `org-template/` | The organisation-wide template repo; `build.sh` adds `example-org-workflow.yml` as its workflow. |
 | `.github/workflows/split-template.yml` | Publishes the built `org-template/` to `Breakwell92/git-swabbed-template`. |
 | `.github/workflows/benchmark.yml`, `benchmark/` | The benchmark. |
-| `.github/assets/` | The logo, avatar, favicon and social preview card. `source/build.py` rebuilds them, with the text as outlines in the bundled Figtree font. |
+| `.github/assets/` | The logo, avatar, favicon and social preview card. `source/build.py` rebuilds the SVGs, with the text as outlines in the bundled Figtree font; the two PNGs are exported from their SVGs by hand (see the script's notes). |
 
 </details>
 

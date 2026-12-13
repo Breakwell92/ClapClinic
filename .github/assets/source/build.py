@@ -1,8 +1,17 @@
 """Rebuild the GitSwabbed logo files in .github/assets/, with all text as outlines.
 
 The text is set in Figtree (SIL Open Font License, see OFL.txt), bundled here.
-Needs fontTools:  python3 -m pip install fonttools
+Needs fontTools:  python3 -m pip install fonttools==4.60.2
+                  (the version the committed files were built with; others may
+                  write slightly different path data)
 Run:              python3 .github/assets/source/build.py
+
+This writes the SVGs only. The two PNGs (avatar and social card) are exported
+from their SVGs by hand, for example with headless Chrome:
+  chrome --headless=new --hide-scrollbars --window-size=1280,640 \
+         --screenshot=gitswabbed-social-card.png page.html
+where page.html shows the SVG at that size with no margin. Re-export them after
+changing the avatar or the social card.
 """
 import os, sys
 from fontTools.ttLib import TTFont
