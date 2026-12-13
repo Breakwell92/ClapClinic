@@ -579,7 +579,8 @@ jobs:
   benchmark:
     uses: Breakwell92/GitSwabbed/.github/workflows/benchmark.yml@v1
     with:
-      count: ${{ inputs.count }}
+      # A run started by hand passes numbers as text: fromJSON turns them back.
+      count: ${{ fromJSON(inputs.count) }}
       repos: ${{ inputs.repos }}
 ```
 
