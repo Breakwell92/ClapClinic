@@ -194,6 +194,9 @@ PNPM = textwrap.dedent('''\
       vendored@file:vendor/vendored:
         resolution: {directory: vendor/vendored, type: directory}
 
+      deep@file:vendor/nested/deep:
+        resolution: {directory: vendor/nested/deep, type: directory}
+
     snapshots:
 
       '@acme/ui@1.0.0(react@18.3.1)': {}
@@ -373,6 +376,8 @@ class LockfileTest(LocalTestCase):
         found = self.findings(lock, [
             package("@acme/ui", "0.0.0"),  # the workspace package itself
             package("vendored", "1.0.0"),
+            # Only under packages, with a / in its path: still local.
+            package("deep", "1.0.0"),
             package("left-pad", "1.0.0"),
             package("old-thing", "1.0.0"),
             # A registry copy of the workspace package's name: still checked.
@@ -395,6 +400,9 @@ class LockfileTest(LocalTestCase):
                 ("/other/1.0.0", {}, ("other", "1.0.0")),
                 ("/@acme/ui@1.0.0(@types/react@18)", {}, ("@acme/ui", "1.0.0(@types/react@18)")),
                 ("left-pad@1.0.0(@types/node@20)", {}, ("left-pad", "1.0.0(@types/node@20)")),
+                ("vendored@file:vendor/vendored", {}, ("vendored", "file:vendor/vendored")),
+                ("@a/v@file:../x", {}, ("@a/v", "file:../x")),
+                ("/@acme/ui/1.0.0_@types+react@18", {}, ("@acme/ui", "1.0.0")),
                 ("file:vendor/x", {"name": "x"}, ("x", "file:vendor/x")),
                 ("file:vendor/x", None, ("", "file:vendor/x")),
                 ("/lonely", {}, ("lonely", ""))):

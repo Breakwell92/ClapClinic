@@ -558,10 +558,11 @@ def pnpm_key(key, entry):
     if is_local_spec(key):
         return (entry.get("name") if isinstance(entry, dict) else None) or "", key
     key = key.lstrip("/")
-    # Lockfile 5 is name/version[_peers] (peers use + for /); 6 and 9 put
-    # peers in brackets, which can hold a /, so they are left out here.
+    # Lockfile 5 is name/version[_peers] (peers use + for /), with no @ in
+    # the name past a scope's own; 6 and 9 are name@version, whose spec can
+    # hold a / (name@file:dir/sub), and put peers in brackets, which can too.
     parts = key.split("(", 1)[0].split("/")
-    if len(parts) == (3 if key.startswith("@") else 2):
+    if len(parts) == (3 if key.startswith("@") else 2) and "@" not in "/".join(parts[:-1])[1:]:
         name, version = key.rsplit("/", 1)
         return name, version.split("_", 1)[0]
     return split_spec(key)
