@@ -603,7 +603,8 @@ jobs:
    artifact: per repo, the lockfiles read, advisories by severity, malware,
    actively exploited, fixable and scan time; and totals, including repos
    with at least one advisory, advisories by ecosystem and the median a
-   repo.
+   repo. As in notifications, an advisory counts once for each lockfile it
+   is found in; the distinct count has each advisory once a repo.
 
 The counts show how much GitSwabbed flags, not whether each advisory
 matters to the code as used, or whether anything was missed. Each scan

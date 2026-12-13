@@ -2235,7 +2235,10 @@ def write_results(findings, packages, baseline):
         "baseline": baseline,
         # Every lockfile or image the scanner read, with or without advisories.
         "lockfiles": sorted(packages) if packages else [],
+        # One per advisory and lockfile, as notifications list them.
         "advisories": len(findings),
+        # Each advisory once, however many lockfiles it is found in.
+        "distinct_advisories": len({f["id"] for f in findings}),
         "by_severity": by_severity,
         "by_ecosystem": by_ecosystem,
         "malicious": by_severity["malicious"],

@@ -21,7 +21,7 @@ import time
 
 SEVERITIES = ("malicious", "critical", "high", "moderate", "low", "unknown")
 CSV_FIELDS = ["repo", "sha", "language", "stars", "status", "seconds", "lockfiles", "advisories",
-              *SEVERITIES, "known_exploited", "with_fix", "packages", "error"]
+              "distinct_advisories", *SEVERITIES, "known_exploited", "with_fix", "packages", "error"]
 CAVEAT = ("These counts show how much GitSwabbed flags in each repo's committed lockfiles, "
           "every current advisory whatever its age. They are not a measure of accuracy: "
           "they don't say whether each advisory affects the code as used, or whether "
@@ -88,6 +88,7 @@ def rows(repos, found):
         res = (item or {}).get("results") if row["status"] == "ok" else None
         if res:
             row.update(lockfiles=len(res.get("lockfiles") or []), advisories=res.get("advisories", 0),
+                       distinct_advisories=res.get("distinct_advisories", res.get("advisories", 0)),
                        known_exploited=res.get("known_exploited", 0), with_fix=res.get("with_fix", 0),
                        packages=res.get("packages", 0),
                        **{s: (res.get("by_severity") or {}).get(s, 0) for s in SEVERITIES})
@@ -111,6 +112,7 @@ def totals(table):
         "failed": len(table) - len(scanned),
         "with_advisories": sum(1 for n in counts if n),
         "advisories": sum(counts),
+        "distinct_advisories": sum(r["distinct_advisories"] for r in scanned),
         "median_per_repo": statistics.median(counts) if counts else 0,
         "by_severity": {s: sum(r[s] for r in scanned) for s in SEVERITIES},
         "by_ecosystem": dict(sorted(by_ecosystem.items(), key=lambda kv: (-kv[1], kv[0]))),
@@ -130,8 +132,9 @@ def markdown(table, total, meta):
         "## GitSwabbed benchmark", "",
         f"GitSwabbed `{meta.get('git_swabbed', '?')}`, {meta.get('when', '')}.", "",
         f"**{total['scanned']}** of {total['repos']} repos scanned; **{total['with_advisories']}** "
-        f"have at least one advisory. **{total['advisories']}** advisories in all "
-        f"(median {number(total['median_per_repo'])} a repo): "
+        f"have at least one advisory. **{total['advisories']}** advisories in all, counting one "
+        f"per lockfile ({total['distinct_advisories']} counting each advisory once a repo; "
+        f"median {number(total['median_per_repo'])} a repo): "
         + ", ".join(f"{sev[s]} {s}" for s in SEVERITIES if sev[s]) + "."
         + f" {total['known_exploited']} actively exploited; {total['with_fix']} have a fixed version."
         + f" {total['lockfiles']} lockfiles read.",
@@ -139,11 +142,12 @@ def markdown(table, total, meta):
     if total["by_ecosystem"]:
         lines += ["", "By ecosystem: " + ", ".join(f"{e} {n}" for e, n in total["by_ecosystem"].items()) + "."]
     lines += ["", f"_{CAVEAT}_", "",
-              "| Repo | Language | Lockfiles | Advisories | Malicious | Critical | High | Moderate | Low "
-              "| Unknown | Exploited | Fixable | Seconds |",
-              "| -- | -- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |"]
+              "| Repo | Language | Lockfiles | Advisories | Distinct | Malicious | Critical | High | Moderate "
+              "| Low | Unknown | Exploited | Fixable | Seconds |",
+              "| -- | -- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |"]
     for r in sorted((r for r in table if r["status"] == "ok"), key=lambda r: (-r["advisories"], r["repo"].lower())):
         lines.append(f"| {r['repo']} | {r['language']} | {r['lockfiles']} | {r['advisories']} | "
+                     f"{r['distinct_advisories']} | "
                      + " | ".join(str(r[s]) for s in SEVERITIES)
                      + f" | {r['known_exploited']} | {r['with_fix']} | {r['seconds']} |")
     failed = [r for r in table if r["status"] != "ok"]

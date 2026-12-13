@@ -318,7 +318,7 @@ class RecordTest(unittest.TestCase):
 
 
 def scan_result(advisories, **severity):
-    return {"advisories": advisories, "lockfiles": ["a/package-lock.json", "b/yarn.lock"],
+    return {"advisories": advisories, "distinct_advisories": (advisories + 1) // 2, "lockfiles": ["a/package-lock.json", "b/yarn.lock"],
             "by_severity": {"malicious": 0, "critical": 0, "high": 0, "moderate": 0, "low": 0,
                             "unknown": 0, **severity},
             "by_ecosystem": {"npm": advisories}, "known_exploited": 1 if advisories else 0,
@@ -360,6 +360,7 @@ class SummariseTest(unittest.TestCase):
         self.assertEqual((t["repos"], t["scanned"], t["failed"], t["with_advisories"], t["advisories"]),
                          (5, 3, 2, 2, 5))
         self.assertEqual(t["median_per_repo"], 1)
+        self.assertEqual(t["distinct_advisories"], 3)
         self.assertEqual(t["by_severity"], {"malicious": 0, "critical": 1, "high": 3, "moderate": 0,
                                             "low": 1, "unknown": 0})
         self.assertEqual(t["by_ecosystem"], {"npm": 5})
@@ -374,13 +375,14 @@ class SummariseTest(unittest.TestCase):
         self.assertIn(f"- o/r4 (`{sha(4)[:12]}`): no result", self.text)
 
     def test_summary_table_and_caveat(self):
-        self.assertIn("**3** of 5 repos scanned; **2** have at least one advisory. **5** advisories in all "
-                      "(median 1 a repo): 1 critical, 3 high, 1 low.", self.text)
+        self.assertIn("**3** of 5 repos scanned; **2** have at least one advisory. **5** advisories in all, "
+                      "counting one per lockfile (3 counting each advisory once a repo; median 1 a repo): "
+                      "1 critical, 3 high, 1 low.", self.text)
         self.assertIn(results.CAVEAT, self.text)
         self.assertIn("GitSwabbed `v1 (abc)`", self.text)
         rows = [l for l in self.text.splitlines() if l.startswith("| o/")]
         self.assertEqual([r.split(" | ")[0] for r in rows], ["| o/r0", "| o/r2", "| o/r1"])
-        self.assertEqual(rows[0], "| o/r0 | JavaScript | 2 | 4 | 0 | 1 | 3 | 0 | 0 | 0 | 1 | 4 | 12 |")
+        self.assertEqual(rows[0], "| o/r0 | JavaScript | 2 | 4 | 2 | 0 | 1 | 3 | 0 | 0 | 0 | 1 | 4 | 12 |")
 
     def test_csv(self):
         with open(os.path.join(self.tmp, "out", "benchmark.csv")) as f:
@@ -429,6 +431,7 @@ class ResultsFileTest(unittest.TestCase):
         self.assertEqual(got["by_ecosystem"], {"npm": 3})
         self.assertEqual(sum(got["by_severity"].values()), 3)
         self.assertEqual(got["packages"], 1)
+        self.assertEqual(got["distinct_advisories"], 3)
         self.assertEqual(got["with_fix"], 0)  # the fixture's advisories name no fixed version
         self.assertTrue(got["baseline"])
         self.assertNotIn("details", got["findings"][0])
