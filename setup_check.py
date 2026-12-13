@@ -26,13 +26,17 @@ import urllib.request
 PASS, FAIL, NOT_NEEDED, UNCHECKED = "pass", "fail", "not needed", "not checked"
 MARK = {PASS: "✅", FAIL: "❌", NOT_NEEDED: "➖", UNCHECKED: "⚠️"}
 
-# Inputs that hold credentials: their values are never printed, and a missing
-# one is fixed with a repository secret.
-SECRETS = {
-    "github-token", "ai-api-key", "claude-code-oauth-token", "slack-webhook-url",
-    "jira-email", "jira-api-token", "smtp-username", "smtp-password", "webhook-url",
-    "webhook-auth-header", "google-service-account-json",
-}
+# Inputs that hold credentials, whose values are never printed and which are
+# fixed with a repository secret: the input-only settings (which a config
+# file can't set) apart from these, plus the two logins the README keeps in
+# secrets.
+NOT_SECRET = {"ai-base-url", "jira-base-url", "smtp-host", "smtp-tls", "repository",
+              "scan-path", "osv-scanner-version", "config-file", "check-setup"}
+LOGINS = {"jira-email", "smtp-username"}
+
+
+def secret_inputs(gs):
+    return (gs.INPUT_ONLY - NOT_SECRET) | LOGINS
 SLACK_URL = re.compile(r"^https://hooks\.slack\.com/(services|triggers|workflows)/\S+$")
 # What each GitHub write needs, and an empty request that tests it.
 WRITES = {
@@ -61,7 +65,7 @@ class Report:
     def scrub(self, text):
         """Removes any secret value from text, in case an error echoes one."""
         text = str(text)
-        for name in SECRETS:
+        for name in secret_inputs(self.gs):
             value = self.gs.env(self.var(name))
             if len(value) < 4:
                 continue
@@ -84,7 +88,7 @@ def fix(gs, var):
     name = gs.input_name(var)
     if name == "github-token":
         return "Pass a token as github-token (the workflow's own token is the default)"
-    if name in SECRETS:
+    if name in secret_inputs(gs):
         return f"Add the secret SWAB_{name.upper().replace('-', '_')} and pass it as {name}"
     if name in gs.FILE_SETTINGS:
         return f"Set {gs.config_key(name)} in the config file, or pass it as {name}"

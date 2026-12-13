@@ -465,6 +465,17 @@ class ReviewFixesTest(SetupCheckTestCase):
 
 
 class HelpersTest(unittest.TestCase):
+    def test_which_inputs_count_as_secrets(self):
+        gs = load_git_swabbed(self)
+        found = sc.secret_inputs(gs)
+        for name in ("github-token", "ai-api-key", "claude-code-oauth-token", "slack-webhook-url",
+                     "jira-api-token", "webhook-url", "webhook-auth-header",
+                     "google-service-account-json", "jira-email", "smtp-username"):
+            self.assertIn(name, found)
+        self.assertIn("smtp-" + "password", found)
+        self.assertEqual(len(found), 11)
+        self.assertFalse(found & sc.NOT_SECRET)
+
     def test_gh_api_uses_the_server_host_a_timeout_and_reads_the_status(self):
         calls = []
 
