@@ -13,13 +13,14 @@ FILES = [
     "installer/gh-git-swabbed",
     ".github/workflows/ci.yml",
     ".github/workflows/split-installer.yml",
+    ".github/workflows/benchmark.yml",
 ]
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$")
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 VERSION_COMMENT = re.compile(r"^\s+#\s+v\d+\.\d+\.\d+\s*$")
 # GitSwabbed itself: the examples name the published action by its tag,
 # and the installer fills it in from $ACTION.
-OWN = re.compile(r"^(Breakwell92/GitSwabbed(/list-repos)?@v1|\$ACTION)$")
+OWN = re.compile(r"^(Breakwell92/GitSwabbed(/list-repos)?@v1|\$ACTION|\./git-swabbed)$")
 
 
 def uses_lines():

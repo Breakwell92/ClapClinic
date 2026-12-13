@@ -141,10 +141,10 @@ jobs:
           "$RUNNER_TEMP/actionlint" -no-color \
             .github/workflows/example-workflow.yml \
             .github/workflows/example-org-workflow.yml
-      - name: actionlint the installer and template split workflows
+      - name: actionlint the split workflows and the benchmark
         run: |
           "$RUNNER_TEMP/actionlint" -no-color .github/workflows/split-installer.yml \
-            .github/workflows/split-template.yml
+            .github/workflows/split-template.yml .github/workflows/benchmark.yml
       - name: actionlint the org template, built as split-template.yml builds it
         run: |
           bash org-template/build.sh "$RUNNER_TEMP/template"

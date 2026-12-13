@@ -77,6 +77,7 @@ With no AI configured it still works and sends the plain list.
 | `.github/workflows/split-installer.yml` | Copies `installer/` to `Breakwell92/gh-git-swabbed`. |
 | `org-template/` | The organisation-wide template repo's README, settings and setup check; `build.sh` adds `example-org-workflow.yml` as its workflow. |
 | `.github/workflows/split-template.yml` | Publishes the built `org-template/` to `Breakwell92/git-swabbed-template`. |
+| `.github/workflows/benchmark.yml`, `benchmark/` | The benchmark: scans popular public repos and counts what GitSwabbed flags. |
 
 ## Publishing the action
 
@@ -557,6 +558,70 @@ notifications, not instead of them:
   was scanned, not the fix.
 - The SARIF file is also given as the `sarif-file` output, for anyone who
   wants to upload it elsewhere.
+
+## Benchmark
+
+`.github/workflows/benchmark.yml` scans popular public repos with
+GitSwabbed and counts what it flags, as a rough measure of coverage on real
+projects. It's only run from another workflow, so call it from a **private**
+repo of ours: its results list advisories in other people's projects, and
+they stay in that repo's artifacts. Each repo is cloned shallowly and read;
+nothing is notified, opened or uploaded, and no secret is passed in. As in
+any scan, exploit signals fetch CISA's public list and look up EPSS scores
+for the advisories' CVE IDs.
+
+```yaml
+name: Benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      count: {type: number, default: 50}
+      repos: {type: string, default: ""}
+jobs:
+  benchmark:
+    uses: Breakwell92/GitSwabbed/.github/workflows/benchmark.yml@v1
+    with:
+      # A run started by hand passes numbers as text: fromJSON turns them back.
+      count: ${{ fromJSON(inputs.count) }}
+      repos: ${{ inputs.repos }}
+```
+
+1. **Picking the repos.** It searches GitHub for the most-starred public
+   repos in each language (JavaScript, TypeScript, Python, PHP, Java, Go,
+   Ruby, Rust and C# by default; `languages`), with at least `min-stars`
+   stars (1000), not forks or archived, and pushed to in the last 6 months.
+   It takes one repo from each language in turn until it has `count` (50,
+   at most 256), keeping only repos that commit a lockfile; a language that
+   runs out leaves its turns to the others. The job summary lists the
+   repos it skipped and why. Each repo is pinned to its current commit. To repeat a
+   run, pass its list as `repos` (`owner/name@sha`, comma or space
+   separated); `repos.json` in the results has it.
+2. **Scanning.** One job per repo, `max-parallel` (10) at a time, runs
+   GitSwabbed (`git-swabbed-ref`, default `v1`, pinned to its commit for the
+   whole run; the benchmark's scripts come from it too, so it must be
+   v1.1.11 or later) with `baseline: true`, so
+   every current advisory counts whatever its age. A scan that fails or
+   takes longer than `scan-timeout-minutes` (20, at most 100) is listed as
+   failed, never as clean.
+3. **Results.** The last job writes a table to the job summary and uploads
+   `benchmark.csv`, `benchmark.json` and `repos.json` as the `benchmark`
+   artifact: per repo, the lockfiles and manifests in the checkout (a repo
+   with none counts as failed), advisories by severity, malware,
+   actively exploited, fixable and scan time; and totals, including repos
+   with at least one advisory, advisories by ecosystem and the median a
+   repo. As in notifications, an advisory counts once for each lockfile it
+   is found in; the distinct count has each advisory once a repo.
+
+The counts show how much GitSwabbed flags, not whether each advisory
+matters to the code as used, or whether anything was missed. osv-scanner
+resolves Maven dependencies from `pom.xml`, transitive ones included,
+follows a repo's own `osv-scanner.toml` ignores, and counts a lockfile it
+can't read as clean. Each scan caches an empty list of reported advisories
+under the scanned repo's numeric ID in the calling repo; GitHub removes them
+after 7 days unused.
+
+The action's `results-file` output, which the benchmark reads, is a JSON
+file with each scan's counts and advisories, for anyone comparing scans.
 
 ## Good to know
 

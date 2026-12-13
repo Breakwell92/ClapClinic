@@ -2214,6 +2214,45 @@ def agent_prompt(findings):
     )
 
 
+def write_results(findings, packages, baseline):
+    """Writes this scan's counts and advisories as JSON to RESULTS_FILE (the
+    action's results-file output), for tools that compare scans, such as the
+    benchmark. Nothing is written when RESULTS_FILE is not set."""
+    path = env("RESULTS_FILE")
+    if not path:
+        return
+    by_severity = {band: 0 for band in SEVERITY_BANDS}
+    by_ecosystem = {}
+    for f in findings:
+        by_severity[severity_band(f)] += 1
+        eco = f.get("ecosystem") or "unknown"
+        by_ecosystem[eco] = by_ecosystem.get(eco, 0) + 1
+    keep = ("id", "aliases", "package", "ecosystem", "installed_version", "fixed_versions",
+            "severity", "malicious", "known_exploited", "epss", "published", "lockfile",
+            "new_dependency")
+    results = {
+        "repository": REPO,
+        "baseline": baseline,
+        # The lockfiles and images with at least one advisory: osv-scanner's
+        # report leaves out sources with none.
+        "lockfiles_with_advisories": sorted(packages) if packages else [],
+        # One per advisory and lockfile, as notifications list them.
+        "advisories": len(findings),
+        # Each advisory once, however many lockfiles it is found in.
+        "distinct_advisories": len({f["id"] for f in findings}),
+        "by_severity": by_severity,
+        "by_ecosystem": by_ecosystem,
+        "malicious": by_severity["malicious"],
+        "known_exploited": sum(1 for f in findings if f.get("known_exploited")),
+        "with_fix": sum(1 for f in findings if f.get("fixed_versions")),
+        "packages": len({(f.get("ecosystem"), f["package"]) for f in findings}),
+        "findings": [{k: f[k] for k in keep if k in f} for f in findings],
+    }
+    with open(path, "w") as out:
+        json.dump(results, out, indent=1)
+    set_output("results-file", path)
+
+
 def set_output(name, value):
     if env("GITHUB_OUTPUT"):
         with open(env("GITHUB_OUTPUT"), "a") as f:
@@ -2507,6 +2546,10 @@ def main():
             print(f"::warning::Could not save the package snapshot: {e}")
     set_output("findings-count", len(findings))
     if not findings:
+        try:
+            write_results(findings, packages, baseline)
+        except Exception as e:
+            print(f"::warning::Could not write the results file: {e}")
         if baseline:
             print(f"No advisories affect {REPO} that were not already reported.")
         else:
@@ -2519,6 +2562,10 @@ def main():
             add_exploit_signals(findings)
         except Exception as e:
             print(f"::warning::Could not add exploit signals: {e}")
+    try:
+        write_results(findings, packages, baseline)
+    except Exception as e:  # never let it stop an alert going out
+        print(f"::warning::Could not write the results file: {e}")
 
     # Most urgent first; on a baseline, what a normal run would report goes
     # before old debt, so the AI (which gets the first few) sees it.
