@@ -782,6 +782,13 @@ read them.
   that already had a header row does not get new headings: type them into
   O1, P1 and Q1.
 - Malware reports can be false positives; check a fresh one before acting.
+- A package your lockfile installs from a local path is never matched
+  against registry advisories, so a malware report on a squatted copy of its
+  name doesn't flag your own code. That's a `link:`, `file:`, `portal:` or
+  `workspace:` package in `yarn.lock`, `package-lock.json`,
+  `npm-shrinkwrap.json` or `pnpm-lock.yaml`, or a `path` repository in
+  `composer.lock`. Each one skipped gets a line in the log. A registry copy of
+  the same name, or a lockfile that can't be read, is checked as before.
 - The action pins `actions/cache` v6.1.0, and the examples and installer pin
   `actions/checkout` v7.0.1, each by commit SHA so a moved tag cannot change
   them. Both run on Node.js 24, so self-hosted runners need Actions Runner

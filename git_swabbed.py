@@ -451,6 +451,216 @@ def read_report(path):
     return report if isinstance(report, dict) else None
 
 
+# Lockfile specifiers that point at the repo itself (or another folder or
+# file), not a registry. A package installed that way is the repo's own
+# code: an advisory for a registry package of the same name, such as a
+# malware squat on that name, does not apply to it.
+LOCAL_SPECIFIERS = ("link:", "file:", "portal:", "workspace:")
+LOCAL_PACKAGES = {}  # lockfile path -> its local packages, or None
+LOCAL_SKIPPED = set()  # (lockfile, name, version, advisory) already logged
+
+
+def is_local_spec(spec):
+    return str(spec).strip().strip('"').startswith(LOCAL_SPECIFIERS)
+
+
+def split_spec(spec):
+    """"@scope/name@link:./x" -> ("@scope/name", "link:./x")."""
+    spec = spec.strip().strip('"')
+    at = spec.find("@", 1)
+    return (spec[:at], spec[at + 1:]) if at > 0 else (spec, "")
+
+
+def yarn_local(text):
+    """Local packages in a yarn.lock, v1 or Berry."""
+    local = {}
+    if "__metadata:" in text:  # Berry: YAML
+        yaml, Loader = yaml_loader()
+        data = yaml.load(text, Loader=Loader)
+        if not isinstance(data, dict):
+            raise ValueError("not a yarn.lock")
+        for key, entry in data.items():
+            if key == "__metadata" or not isinstance(entry, dict):
+                continue
+            specs = [split_spec(part) for part in str(key).split(",")]
+            resolution = split_spec(str(entry.get("resolution") or ""))
+            for name, spec in specs + [resolution]:
+                if name and is_local_spec(spec):
+                    local[(name, str(entry.get("version") or "*"))] = spec
+        return local
+    # v1: a block starts with its unindented specifiers and has a version.
+    specs = []
+    for line in text.splitlines():
+        if line and not line[0].isspace() and not line.startswith("#") and line.endswith(":"):
+            specs = [split_spec(part) for part in line[:-1].split(",")]
+        elif specs and line.strip().startswith("version "):
+            version = line.strip()[len("version "):].strip().strip('"')
+            # Keyed by name and version: in the rare lockfile with a file:
+            # copy and a registry copy at the same version, both are skipped.
+            for name, spec in specs:
+                if is_local_spec(spec):
+                    local[(name, version)] = spec
+            specs = []
+    return local
+
+
+def npm_local(text):
+    """Local packages in a package-lock.json or npm-shrinkwrap.json: links
+    (workspaces and file: dependencies), file: tarballs, and the workspace
+    folders themselves. Keyed by exact version only, never the name alone:
+    a registry copy of the same name elsewhere in node_modules stays
+    checked. A local package with no version is keyed by "" (and a v1
+    file: one by its file: text too), as the scanner then has no version."""
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("not a package-lock.json")
+    local = {}
+
+    def add(name, versions, how):
+        for version in versions:
+            local[(name, str(version))] = how
+
+    packages = data.get("packages")
+    if isinstance(packages, dict):  # lockfile v2 and v3 (v2 also has v1's tree)
+        for path, entry in packages.items():
+            if not path or not isinstance(entry, dict):
+                continue
+            name = entry.get("name") or path.rsplit("node_modules/", 1)[-1]
+            if entry.get("link"):
+                target = packages.get(entry.get("resolved"))
+                version = target.get("version") if isinstance(target, dict) else None
+                # The link row itself has no version; its target has one.
+                add(name, {"", version or ""}, f"link to {entry.get('resolved')}")
+            elif str(entry.get("resolved") or "").startswith("file:"):
+                add(name, {entry.get("version") or ""}, entry["resolved"])
+            elif "node_modules/" not in path:
+                add(name, {entry.get("version") or ""}, f"workspace {path}")
+        return local
+
+    def walk(deps):  # lockfile v1 only
+        for name, entry in (deps or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            version = str(entry.get("version") or "")
+            if version.startswith("file:"):
+                add(name, {"", version}, version)
+            walk(entry.get("dependencies"))
+    if isinstance(data.get("dependencies"), dict):
+        walk(data["dependencies"])
+    return local
+
+
+def pnpm_key(key, entry):
+    """A pnpm packages key as (name, version or local spec):
+    "/@scope/name@1.0.0(peer)" and "name@1.0.0" (lockfile 6 and 9),
+    "/@scope/name/1.0.0_peer" (lockfile 5), and "file:vendor/x" (lockfile
+    5's local packages, named in the entry)."""
+    if is_local_spec(key):
+        return (entry.get("name") if isinstance(entry, dict) else None) or "", key
+    key = key.lstrip("/")
+    # Lockfile 5 is name/version[_peers] (peers use + for /), with no @ in
+    # the name past a scope's own; 6 and 9 are name@version, whose spec can
+    # hold a / (name@file:dir/sub), and put peers in brackets, which can too.
+    parts = key.split("(", 1)[0].split("/")
+    if len(parts) == (3 if key.startswith("@") else 2) and "@" not in "/".join(parts[:-1])[1:]:
+        name, version = key.rsplit("/", 1)
+        return name, version.split("_", 1)[0]
+    return split_spec(key)
+
+
+def pnpm_local(text):
+    """Local packages in a pnpm-lock.yaml: an importer's dependency on a
+    link: or file: version (workspace packages among them), and file:
+    packages."""
+    yaml, Loader = yaml_loader()
+    # pnpm 9 can put more than one document in the file (its own tools
+    # first, then the project's): every one is read.
+    docs = [d for d in yaml.load_all(text, Loader=Loader) if isinstance(d, dict)]
+    if not any("lockfileVersion" in d for d in docs):
+        raise ValueError("not a pnpm-lock.yaml")
+    local, registry = {}, set()
+    for data in docs:
+        importers = data.get("importers") or {".": data}  # one project: no importers
+        for importer in importers.values() if isinstance(importers, dict) else ():
+            if not isinstance(importer, dict):
+                continue
+            for kind in ("dependencies", "devDependencies", "optionalDependencies"):
+                deps = importer.get(kind)
+                for name, dep in (deps.items() if isinstance(deps, dict) else ()):
+                    version = dep.get("version") if isinstance(dep, dict) else dep
+                    if is_local_spec(version):
+                        local[(name, "*")] = str(version)
+        for part in ("packages", "snapshots"):
+            entries = data.get(part)
+            for key in (entries if isinstance(entries, dict) else ()):
+                name, spec = pnpm_key(str(key), entries[key])
+                if is_local_spec(spec):
+                    local[(name, "*")] = spec
+                elif name:
+                    # A registry copy of a workspace package's name (an
+                    # older published version) is still checked: "" marks
+                    # it as from the registry. "1.2.3(react@18)" is 1.2.3.
+                    registry.add((name, spec.split("(", 1)[0]))
+    for name, version in registry:
+        if (name, "*") in local:
+            local[(name, version)] = ""
+    return local
+
+
+def composer_local(text):
+    """Local packages in a composer.lock: path repositories."""
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("not a composer.lock")
+    local = {}
+    for entry in (data.get("packages") or []) + (data.get("packages-dev") or []):
+        if not isinstance(entry, dict):
+            continue
+        kinds = {(entry.get(part) or {}).get("type") for part in ("dist", "source")
+                 if isinstance(entry.get(part), dict)}
+        if "path" in kinds:
+            local[(entry.get("name"), "*")] = "path repository"
+    return local
+
+
+LOCAL_READERS = {
+    "yarn.lock": yarn_local, "package-lock.json": npm_local,
+    "npm-shrinkwrap.json": npm_local, "pnpm-lock.yaml": pnpm_local,
+    "composer.lock": composer_local,
+}
+
+
+def local_packages(path):
+    """{(name, version or "*"): how it resolves} for the packages a lockfile
+    installs from the repo or disk rather than a registry. {} for a lockfile
+    kind with none; None when the lockfile can't be read, so nothing is
+    dropped on a guess. Read once per path."""
+    if path not in LOCAL_PACKAGES:
+        reader = LOCAL_READERS.get(os.path.basename(path))
+        try:
+            if reader is None or not os.path.isfile(path):
+                LOCAL_PACKAGES[path] = {}
+            else:
+                with open(path, encoding="utf-8") as f:
+                    LOCAL_PACKAGES[path] = reader(f.read())
+        except Exception as e:  # any parse problem: keep every finding
+            print(f"Could not read {os.path.relpath(path)} for local packages ({e}); "
+                  "checking all of its packages.")
+            LOCAL_PACKAGES[path] = None
+    return LOCAL_PACKAGES[path]
+
+
+def local_resolution(path, name, version):
+    """How a lockfile's package resolves locally, or None when it comes from
+    a registry (or the lockfile can't tell)."""
+    if not path:
+        return None
+    local = local_packages(path) or {}
+    if (str(name), str(version)) in local:  # "" for a registry copy
+        return local[(str(name), str(version))] or None
+    return local.get((str(name), "*"))
+
+
 def package_snapshot(report, label=None):
     """Lists the packages a scanner report names, by source:
     {source: [[ecosystem, name, version], ...]}. The source is the lockfile
@@ -547,6 +757,9 @@ def load_findings(seen, path=None, label=None, new=None, baseline=False):
             info = pkg.get("package") or {}
             name, version = info.get("name", "?"), info.get("version", "?")
             lockfile = label or (os.path.relpath(source) if source else "")
+            # Only a package with advisories needs its lockfile read.
+            resolved = (None if label or not pkg.get("vulnerabilities")
+                        else local_resolution(source, name, version))
             # Keyed as package_snapshot() keys it.
             is_new = bool(new) and (
                 lockfile, str(info.get("name") or "?"), str(info.get("version") or "?")
@@ -573,6 +786,13 @@ def load_findings(seen, path=None, label=None, new=None, baseline=False):
                 ):
                     continue
                 if ids & covered or (transitive and ids & covered_any_version):
+                    continue
+                if resolved:
+                    # It would have been reported: say why it isn't, once.
+                    if (lockfile, name, version, vid) not in LOCAL_SKIPPED:
+                        LOCAL_SKIPPED.add((lockfile, name, version, vid))
+                        print(f"Skipped {vid} for {name} {version} in {lockfile}: it is "
+                              f"installed from a local path ({resolved}), not a registry.")
                     continue
                 covered |= ids
                 covered_any_version |= ids
