@@ -105,9 +105,9 @@ differs, as of December 2026:
   GitSwabbed runs in your own GitHub Actions, daily, with no account, no test
   quota and no licence fee. The AI is optional and uses your own key or
   subscription.
-- **Across an organisation.** One workflow and one token scan every private repo
-  the token can reach, plus the public ones you list (up to 256 a run), with nothing added to each one and no
-  GitHub App to approve.
+- **Across an organisation.** One workflow and one token scan every private
+  repo the token can reach, plus the public ones you list (up to 256 a run),
+  with nothing added to each one and no GitHub App to approve.
 
 **When to see a specialist instead:** GitSwabbed checks dependencies only. It
 doesn't scan your own code (SAST), check licences or enforce policies, and
