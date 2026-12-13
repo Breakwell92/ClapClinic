@@ -29,6 +29,13 @@ on:
         type: choice
         options: ["false", "true", "live"]
         default: "false"
+  # Lets another workflow in the repo run the setup check through this one,
+  # as the template repo's check-setup.yml does.
+  workflow_call:
+    inputs:
+      check-setup:
+        type: string
+        default: "false"
 
 permissions:
   contents: read

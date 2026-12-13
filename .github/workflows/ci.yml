@@ -140,9 +140,16 @@ jobs:
           "$RUNNER_TEMP/actionlint" -no-color \
             .github/workflows/example-workflow.yml \
             .github/workflows/example-org-workflow.yml
-      - name: actionlint the installer split workflow
+      - name: actionlint the installer and template split workflows
         run: |
-          "$RUNNER_TEMP/actionlint" -no-color .github/workflows/split-installer.yml
+          "$RUNNER_TEMP/actionlint" -no-color .github/workflows/split-installer.yml \
+            .github/workflows/split-template.yml
+      - name: actionlint the org template, built as split-template.yml builds it
+        run: |
+          bash org-template/build.sh "$RUNNER_TEMP/template"
+          cd "$RUNNER_TEMP/template"
+          "$RUNNER_TEMP/actionlint" -no-color \
+            .github/workflows/git-swabbed.yml .github/workflows/check-setup.yml
       - name: Parse action.yml and list-repos/action.yml
         run: |
           python3 -m pip install --disable-pip-version-check pyyaml==6.0.3

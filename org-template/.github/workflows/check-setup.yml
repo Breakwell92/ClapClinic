@@ -1,0 +1,31 @@
+# Checks the setup without scanning: for every repo the token reaches, that
+# each secret and setting the workflow needs is present, that each credential
+# works (read-only calls; nothing is sent), and that the token can read the
+# repo and write what it must (issues, fix pull requests). Run it first, after
+# adding the secrets, and again after any change. It also runs by itself when
+# the settings file or a workflow changes.
+name: GitSwabbed setup check
+
+on:
+  workflow_dispatch:
+    inputs:
+      check-setup:
+        description: "true checks every secret and setting is present; live also tests each credential and the token's access to each repo. Nothing is sent either way."
+        type: choice
+        options: ["live", "true"]
+        default: "live"
+  push:
+    paths:
+      - ".github/git-swabbed.yml"
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # The same jobs as the real workflow, so the check can't differ from it.
+    uses: ./.github/workflows/git-swabbed.yml
+    with:
+      check-setup: ${{ inputs.check-setup || 'live' }}
+    secrets: inherit

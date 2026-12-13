@@ -75,6 +75,8 @@ With no AI configured it still works and sends the plain list.
 | `installer/gh-git-swabbed` | GitHub CLI extension that sets the action up in a repo. |
 | `installer/README.md` | The extension repo's README. |
 | `.github/workflows/split-installer.yml` | Copies `installer/` to `Breakwell92/gh-git-swabbed`. |
+| `org-template/` | The organisation-wide template repo's README, settings and setup check; `build.sh` adds `example-org-workflow.yml` as its workflow. |
+| `.github/workflows/split-template.yml` | Publishes the built `org-template/` to `Breakwell92/git-swabbed-template`. |
 
 ## Publishing the action
 
@@ -183,9 +185,17 @@ each one.
 
 ### Across a whole organisation
 
-Use `example-org-workflow.yml` in one central repo; the other repos need no
-changes. It also works on a personal account, where it watches that
-account's repos. Within an organisation you can also offer the workflow as a
+The quickest way is the template repo,
+[Breakwell92/git-swabbed-template](https://github.com/Breakwell92/git-swabbed-template):
+click "Use this template", make the copy private, add a token and the
+channel secrets, and run its setup check. Its README walks through each step,
+with a link that fills in the token form. It is built from `org-template/`
+here, with `example-org-workflow.yml` as its workflow, and published by the
+`split-template.yml` workflow on each push to `main`.
+
+To set it up by hand instead, use `example-org-workflow.yml` in one central
+repo; the other repos need no changes. It also works on a personal account,
+where it watches that account's repos. Within an organisation you can also offer the workflow as a
 template: put it in the organisation's `.github` repo under
 `workflow-templates`, and it appears under "New workflow" in every repo.
 Workflow templates need an organisation; personal accounts do not have them.
