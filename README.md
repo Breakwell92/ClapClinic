@@ -87,28 +87,33 @@ differs, as of December 2026:
 
 - **Next to Dependabot alerts.** Dependabot alerts live on GitHub: the
   Security tab, GitHub notifications and email. Getting them into Slack, Jira
-  or Linear means a third-party app or a workflow of your own. GitSwabbed
-  sends to those itself, and reports each advisory once, as a daily "here's
+  or Linear means a separate app or a workflow of your own. GitSwabbed sends to
+  those itself and, by default, reports each advisory once, as a daily "here's
   what's new", rather than a list of open alerts to dismiss. The two get on
   fine: keep Dependabot's update PRs and let GitSwabbed break the news.
-- **Next to Renovate and Dependabot security updates.** Update bots open a pull
-  request and leave you to work out whether it matters. GitSwabbed's optional
-  AI looks at the lines of your code that use each affected package (and, with
-  Claude Code, reads the repo) before saying how worried to be. That opinion
-  arrives in the notification, not in a dashboard you have to visit.
-- **Next to hosted scanners such as Snyk.** Those need an account and give a
-  third party read access to your code. Free plans limit private-repo tests
-  and [repeat tests weekly](https://docs.snyk.io/working-with-snyk/what-counts-as-a-test).
+- **Next to update bots.** Renovate opens a pull request and leaves you to
+  work out whether it matters. Dependabot now marks whether vulnerable code is
+  reachable, for JavaScript and TypeScript
+  ([in preview](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-reachability-analysis-for-dependabot-alerts)),
+  as a label on the alert. GitSwabbed's optional AI writes a short opinion on
+  how worried to be and what to do, and sends it with the notification. For npm
+  and Composer it looks at the lines of your code that use each affected
+  package. With Claude Code it reads the repo itself, in any ecosystem.
+- **Next to hosted scanners such as Snyk.** Their repo integrations need an
+  account and give a third party read access to your code, and free plans cap
+  private-repo tests
+  ([Snyk: 200 Open Source tests a month](https://docs.snyk.io/platform-administration/snyk-platform-subscription/legacy-plans/usage-settings)).
   GitSwabbed runs in your own GitHub Actions, daily, with no account, no test
-  limit and no licence fee. The AI is optional and uses your own key or
+  quota and no licence fee. The AI is optional and uses your own key or
   subscription.
-- **Across an organisation.** One workflow and one token scan every repo, with
-  nothing added to each one and no GitHub App to approve.
+- **Across an organisation.** One workflow and one token scan every repo the
+  token can reach (up to 256 a run), with nothing added to each one and no
+  GitHub App to approve.
 
 **When to see a specialist instead:** GitSwabbed checks dependencies only. It
-doesn't scan your own code (SAST), check licences, enforce policies or block
-merges. If you need those, a full security platform is the right referral, and
-GitSwabbed still works alongside it.
+doesn't scan your own code (SAST), check licences or enforce policies, and
+it isn't built to gate merges, although `fail-on-findings` can fail the job. If you need those, a full security platform is the right
+referral, and GitSwabbed still works alongside it.
 
 ## What's in the kit
 
