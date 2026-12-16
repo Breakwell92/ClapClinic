@@ -144,7 +144,7 @@ want.
 | All notification channels | ✅ plain list | ✅ | ✅ |
 | Ready-made prompt for your own coding agent (`agent-prompt`) | ✅ | ✅ | ✅ |
 | Alerts in the Security tab (`upload-sarif`) | ✅ | ✅ | ✅ |
-| Fix pull request with npm and Composer lockfile updates (`create-pr`) | ✅ | ✅ | ✅ |
+| Fix pull request for npm and Composer dependencies (`create-pr`) | ✅ | ✅ | ✅ |
 | Written triage: what's urgent, likely exposure, what to do | — | ✅ | ✅ |
 | Sees the lines of your code that use each affected package (`ai-code-context`) | — | ✅ npm and Composer | ✅ npm and Composer |
 | Reads the repo itself to confirm whether you're exposed | — | — | ✅ |
@@ -354,10 +354,35 @@ Set `ai.usage-in-notifications: false` to leave all of this out.
 1. Updates npm (`package-lock.json`) and Composer (`composer.lock`) lockfiles
    within your existing version ranges.
 2. Re-scans.
-3. Opens a pull request, but only if an advisory was cleared.
+3. For each advisory that cleared on a direct dependency, raises its minimum
+   version in `package.json` or `composer.json` to the version now locked, so
+   the manifest no longer allows the affected versions. `^4.17.0` becomes
+   `^4.17.21`, keeping its operator.
+4. Opens a pull request, but only if an advisory was cleared. The pull request
+   lists each minimum version it raised.
 
 On a first run the pull request covers every fixable advisory. Advisories in
 other ecosystems, and in container images, are reported but not fixed.
+
+How the minimum versions are raised:
+- **Where:** in the manifest that declares the dependency, which in an npm
+  workspace may be a workspace package's own `package.json`. Only the version
+  string changes, and the lockfile is brought back in step without changing
+  any locked version.
+- **Transitive dependencies** get the lockfile update alone.
+- **With `ai-fix`,** this happens after the AI's changes, and a manifest the AI
+  changed is left as the AI left it.
+- **npm `overrides`:** a package the root's `overrides` also sets is left alone,
+  because npm rejects an override that differs from the requirement.
+- **Left as they are:** anything that isn't a plain version range, such as
+  `*`, a tag, git, `file:` or `workspace:`. Also a range that can't be raised
+  cleanly, such as an `||` range where it isn't clear which alternatives to
+  keep, a raise that would lower the range's maximum, or an exact version
+  whose fix is a new major version. The pull request says why.
+- **No re-scan, no change:** without one, nothing is known to be fixed, so the
+  manifests are left alone.
+- **No pull request, no change:** if it can't be opened, the checkout is put
+  back as it was.
 
 **`ai-fix: true`** (Claude Code only) then lets the AI change version
 constraints, and any code the upgrade breaks, for whatever is left. The pull
@@ -669,7 +694,7 @@ In the tables, a ✗ under **Config file** means input only.
 
 | Input | Config file | Default | What it does |
 | --- | --- | --- | --- |
-| `create-pr` | `create-pr` | `false` | Open a pull request updating npm and Composer lockfiles. |
+| `create-pr` | `create-pr` | `false` | Open a pull request updating npm and Composer lockfiles, and raising direct dependencies' minimum versions to match. |
 | `ai-fix` | `ai-fix` | `false` | Let Claude Code fix constraints and code for what's left (needs `create-pr` and `claude-code`). |
 | `ai-fix-allowed-tools` | `ai-fix-allowed-tools` | `Read,Grep,Glob,Edit,Write` | Claude Code tools the AI fix may use. Adding `Bash` lets it run commands. |
 
