@@ -304,3 +304,64 @@ class SlackMaxLengthSettingTest(GitSwabbedTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BriefFormatTest(SlackTestCase):
+    env = dict(RUN_ENV, SLACK_WEBHOOK_URL=CLASSIC, SLACK_FORMAT="brief")
+
+    def test_brief_lists_cves_then_links_without_triage_or_prompt(self):
+        findings = [
+            finding("lodash", "HIGH", 1, version="4.17.20", aliases=["CVE-2026-0002"]),
+            finding("log4j-core", "CRITICAL", 1, "pom.xml", "2.14.1",
+                    aliases=["CVE-2026-0001"], known_exploited=True),
+            finding("axios", "MODERATE", 1, version="0.21.0"),
+        ]
+        tickets = [{"channel": "jira", "key": "SEC-1", "url": "https://jira.example/SEC-1"}]
+        ctx = {"findings": findings, "pr_url": PR_URL, "triage": "a long AI triage",
+               "agent_prompt": "an agent prompt", "tickets": tickets}
+        posted = []
+        with mock.patch.object(self.cc, "post_json",
+                               side_effect=lambda url, payload, headers=None: posted.append(payload)):
+            self.cc.notify_slack(TITLE, "the full list", ctx)
+        self.assertEqual(posted[0]["text"], "\n\n".join([
+            f"*{TITLE}*",
+            "• CVE-2026-0001 (critical, actively exploited): log4j-core 2.14.1\n"
+            "• CVE-2026-0002 (high): lodash 4.17.20\n"
+            "• GHSA-axios-1 (moderate): axios 0.21.0",
+            f"Fix pull request: {PR_URL}",
+            "Jira ticket: SEC-1 https://jira.example/SEC-1",
+            f"Details: {RUN_URL}",
+        ]))
+
+    def test_brief_groups_an_advisory_across_packages_and_caps_the_list(self):
+        same = [finding(p, "HIGH", 1, aliases=["CVE-2026-0009"]) for p in ("a", "b")]
+        _, payload = self.send(findings=same + sandbox_findings(), pr_url=None)
+        lines = [l for l in payload["text"].splitlines() if l.startswith("• ")]
+        self.assertEqual(len(lines), self.cc.SLACK_BRIEF_LIMIT)
+        self.assertIn("…and 75 more advisories", payload["text"])
+        self.assertTrue(any(l == "• CVE-2026-0009 (high): a 1.0.0, b 1.0.0" for l in lines))
+        self.assertNotIn("Fix pull request", payload["text"])
+
+    def test_brief_workflow_summary_is_brief_too(self):
+        self.cc.SLACK_FORMAT = "brief"
+        os.environ["SLACK_WEBHOOK_URL"] = WORKFLOW
+        _, payload = self.send(findings=[finding("axios", "HIGH", 1)], triage="triage text")
+        self.assertNotIn("triage text", payload["summary"])
+        self.assertIn("• GHSA-axios-1 (high): axios 1.0.0", payload["summary"])
+
+
+class SlackFormatSettingTest(GitSwabbedTestCase):
+    def test_full_is_the_default(self):
+        self.assertEqual(self.cc.SLACK_FORMAT, "full")
+
+    def test_brief_from_the_input_or_the_config_file(self):
+        self.assertEqual(load_git_swabbed(self, {"SLACK_FORMAT": "Brief"}).SLACK_FORMAT, "brief")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_config(os.path.join(tmp, "git-swabbed.yml"), {"slack": {"format": "brief"}})
+            cc = load_git_swabbed(self, {"CONFIG_FILE": path})
+        self.assertEqual(cc.SLACK_FORMAT, "brief")
+
+    def test_an_unknown_format_is_a_config_error_and_falls_back_to_full(self):
+        cc = load_git_swabbed(self, {"SLACK_FORMAT": "short"})
+        self.assertEqual(cc.SLACK_FORMAT, "full")
+        self.assertIn("slack-format must be full or brief, not 'short'; using full", cc.CONFIG_ERRORS)

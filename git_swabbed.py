@@ -77,6 +77,7 @@ CONFIG_LAYOUT = [
     ("fixes", "ai-fix-allowed-tools", "ai-fix-allowed-tools", True),
     ("slack", "mention", "slack-mention", True),
     ("slack", "max-length", "slack-max-length", True),
+    ("slack", "format", "slack-format", True),
     ("slack", "webhook-url", "slack-webhook-url", False),
     ("jira", "project-key", "jira-project-key", True),
     ("jira", "issue-type", "jira-issue-type", True),
@@ -1528,6 +1529,8 @@ SLACK_LIMIT = 39000
 SLACK_WORKFLOW_LIMIT = 2500
 # Packages listed by name in the Slack overview; the rest are counted.
 SLACK_PACKAGES_LIMIT = 10
+# Advisories listed by ID in the brief Slack message; the rest are counted.
+SLACK_BRIEF_LIMIT = 15
 # Advisories listed in a Jira or GitHub issue; the run has the rest.
 ISSUE_FINDINGS_LIMIT = 5
 JIRA_LIMIT = 32000
@@ -1570,6 +1573,25 @@ def slack_max_length():
 
 
 SLACK_MAX_LENGTH = slack_max_length()
+
+
+SLACK_FORMATS = ("full", "brief")
+
+
+def slack_format():
+    """Returns the slack-format setting: full (the default) or brief."""
+    value = env("SLACK_FORMAT").lower()
+    if not value:
+        return "full"
+    if value in SLACK_FORMATS:
+        return value
+    CONFIG_ERRORS.append(
+        f"slack-format must be full or brief, not '{env('SLACK_FORMAT')}'; using full"
+    )
+    return "full"
+
+
+SLACK_FORMAT = slack_format()
 
 
 def is_slack_workflow(url):
@@ -1748,6 +1770,40 @@ def slack_overview(findings, triage, pr_url, prompt_text, prompt_fits=True, tick
     return "\n\n".join(parts)
 
 
+def advisory_label(f):
+    """The ID people know an advisory by: its CVE if it has one, else its own ID."""
+    cves = sorted(i for i in [f["id"], *(f.get("aliases") or [])] if i.startswith("CVE-"))
+    return cves[0] if cves else f["id"]
+
+
+def slack_brief(findings, pr_url, tickets=()):
+    """The brief Slack message: one line per advisory (its CVE, severity and
+    the packages it affects), most urgent first, then the links. No AI
+    triage or agent prompt: those go to the tickets and the run summary."""
+    advisories = {}
+    for f in sorted(findings, key=issue_ranking):
+        advisories.setdefault(advisory_label(f), []).append(f)
+    lines = []
+    for label, group in list(advisories.items())[:SLACK_BRIEF_LIMIT]:
+        band = SEVERITY_BANDS[min(SEVERITY_BANDS.index(severity_band(f)) for f in group)]
+        notes = [band if band != "unknown" else "unknown severity"]
+        if any(f.get("known_exploited") for f in group):
+            notes.append("actively exploited")
+        packages = ", ".join(dict.fromkeys(f"{f['package']} {f['installed_version']}" for f in group))
+        lines.append(f"• {label} ({', '.join(notes)}): {packages}")
+    more = len(advisories) - SLACK_BRIEF_LIMIT
+    if more > 0:
+        lines.append(f"…and {more} more advisor{'y' if more == 1 else 'ies'}")
+    parts = ["\n".join(lines)] if lines else []
+    if pr_url:
+        parts.append(f"Fix pull request: {pr_url}")
+    if tickets:
+        parts.append(ticket_lines(tickets))
+    if RUN_URL:
+        parts.append(f"Details: {RUN_URL}")
+    return "\n\n".join(parts)
+
+
 def notify_slack(title, body, ctx):
     # Slack gets its own short overview, built from ctx; body (the full list)
     # goes to the other channels and the run summary.
@@ -1758,12 +1814,15 @@ def notify_slack(title, body, ctx):
     prefix = f"{mention} " if mention else ""
     args = (ctx.get("findings") or [], ctx.get("triage"), ctx.get("pr_url"), ctx.get("agent_prompt"))
     tickets = ctx.get("tickets") or []
-    summary = slack_overview(*args, tickets=tickets)
+    if SLACK_FORMAT == "brief":
+        summary = slack_brief(args[0], args[2], tickets=tickets)
+    else:
+        summary = slack_overview(*args, tickets=tickets)
     # The AI usage line goes last, with room kept for it, so a cut never
     # removes it.
     line = ai_usage_line()
     room = limit - (len(line) + 2 if line and len(line) + 2 <= limit // 2 else 0)
-    if len(f"{prefix}*{title}*\n\n{summary}") > room:
+    if SLACK_FORMAT != "brief" and len(f"{prefix}*{title}*\n\n{summary}") > room:
         summary = slack_overview(*args, prompt_fits=False, tickets=tickets)
     payload = {"text": with_ai_line(f"{prefix}*{title}*\n\n{summary}", limit)}
     if workflow:
