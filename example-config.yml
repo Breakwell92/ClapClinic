@@ -51,6 +51,8 @@ fixes:
 slack:
   mention: "<@U012ABCDEF>"
   # max-length: 2500
+  # brief: one line per CVE, then the links (no AI triage or prompt).
+  # format: brief
 
 jira:
   project-key: SEC

@@ -214,6 +214,14 @@ inputs:
       with a link to the run. Default 2500 for Workflow Builder triggers and
       39000 for incoming webhooks.
     default: ""
+  slack-format:
+    description: >
+      "full" (the default) sends counts by severity, the links, then the AI
+      triage or the affected packages, and the agent prompt. "brief" sends
+      one line per advisory (its CVE, or its own ID if it has none) and the
+      links to the fix PR, tickets and run: the triage and prompt go to the
+      tickets and the run summary instead.
+    default: ""
   slack-mention:
     description: >
       Text put at the start of the Slack message, for example <@U012ABCDEF> to
@@ -603,6 +611,7 @@ runs:
         SLACK_WEBHOOK_URL: ${{ inputs.slack-webhook-url }}
         SLACK_MENTION: ${{ inputs.slack-mention }}
         SLACK_MAX_LENGTH: ${{ inputs.slack-max-length }}
+        SLACK_FORMAT: ${{ inputs.slack-format }}
         WEBHOOK_URL: ${{ inputs.webhook-url }}
         WEBHOOK_AUTH_HEADER: ${{ inputs.webhook-auth-header }}
         GOOGLE_SHEETS_ID: ${{ inputs.google-sheets-id }}

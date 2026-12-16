@@ -405,7 +405,7 @@ must always be named).
 
 | Channel | What arrives | Hand-off hooks for your own automation |
 | --- | --- | --- |
-| **Slack** | A short overview: counts by severity, the fix PR, ticket links, then the AI triage or one line per affected package (up to 10), a link to the run, and the agent prompt (or a pointer to the run summary if it doesn't fit) | `slack-mention` pings a person or a bot |
+| **Slack** | A short overview: counts by severity, the fix PR, ticket links, then the AI triage or one line per affected package (up to 10), a link to the run, and the agent prompt (or a pointer to the run summary if it doesn't fit). With `slack-format: brief`, only one line per CVE and the links | `slack-mention` pings a person or a bot |
 | **Jira** | One issue per run: counts, the fix PR, the AI triage, the 5 most urgent advisories, a link to the rest, the agent prompt | `jira-assignee-account-id` (a person or an AI agent account), `jira-labels` |
 | **Linear** | One issue per run, like Jira | `linear-assignee`, `linear-labels`, `linear-state`, `linear-priority` |
 | **GitHub issue** | One issue per run, like Jira | `issue-assignees`, `issue-labels`, `issue-mention` |
@@ -705,6 +705,7 @@ In the tables, a ✗ under **Config file** means input only.
 | `slack-webhook-url` | ✗ | | Incoming webhook or Workflow Builder trigger URL, from a secret. |
 | `slack-mention` | `mention` | | Text at the start of the message, such as `<@U012ABCDEF>` or `<!here>`. |
 | `slack-max-length` | `max-length` | 2500 for triggers, 39000 for webhooks | Longest message before it's cut with a link to the run (200 to 39000). |
+| `slack-format` | `format` | `full` | `brief` sends one line per advisory (its CVE, severity and packages, up to 15) and the links to the fix PR, tickets and run, without the AI triage or agent prompt. |
 
 ### Jira (`jira:`)
 
